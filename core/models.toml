@@ -1,0 +1,37 @@
+# Request defaults per provider and model. Each provider starts from `base`, then merges the
+# `options` of the first rule whose model test matches. Objects merge recursively
+# and other values replace.
+#
+# Rules may be limited to a specific HTTPS host on the default port.
+# Model tests:
+#   exact = "..."  the model name equals this string.
+#   prefix = [...]  the model name starts with one of the strings.
+#   family = [...]  the model name equals one of the strings, or continues it after a "-".
+
+# Thinking and reasoning are left to each service's defaults: no thinking, reasoning, or effort
+# option is sent, except for the Gemini models listed below, whose defaults made suggestions too slow. Tsuzuki is meant to help put a stalled thought into words, not to save
+# keystrokes, so a slower but more thoughtful suggestion is preferred. The output limits leave
+# room for the thinking that some models count against them.
+
+# OpenAI-compatible servers share an output limit.
+[openai_compatible]
+base = { max_tokens = 16000 }
+
+# Lower thinking for these Gemini 4 models to reduce suggestion latency.
+[[openai_compatible.rules]]
+https_host = "generativelanguage.googleapis.com"
+family = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]
+options = { reasoning_effort = "low" }
+
+# The official endpoint: HTTPS to this host on the default port.
+[openai]
+official_host = "api.openai.com"
+base = { store = false, max_completion_tokens = 16000 }
+
+# Sign in with ChatGPT: the Responses API. It requires store = false and stream = true, and
+# refuses max_output_tokens, temperature, and top_p, so only these are sent.
+[chatgpt]
+base = { store = false, stream = true }
+
+[anthropic]
+base = { max_tokens = 16000 }

@@ -1,0 +1,10 @@
+[package]
+name = "mock-api"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A local stand-in for the OpenAI and Anthropic APIs, for tests"
+
+[dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

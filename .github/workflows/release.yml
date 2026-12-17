@@ -1,0 +1,329 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  # A manual run builds (and, with the eSigner secrets, signs) only the Windows files and keeps them
+  # as a workflow artifact. It publishes nothing.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Cargo metadata.' }
+          $version = ($metadata.packages | Where-Object name -eq 'tsuzuki-windows').version
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag must match the tsuzuki-windows Cargo version (v$version)."
+          }
+          "TSUZUKI_VERSION=$version" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Check the eSigner secrets
+        id: signing
+        shell: pwsh
+        env:
+          HAS_USERNAME: ${{ secrets.ES_USERNAME != '' }}
+          HAS_PASSWORD: ${{ secrets.ES_PASSWORD != '' }}
+          HAS_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET != '' }}
+        run: |
+          $set = @($env:HAS_USERNAME, $env:HAS_PASSWORD, $env:HAS_TOTP_SECRET | Where-Object { $_ -eq 'true' })
+          if ($set.Count -eq 0) {
+            '::warning::ES_USERNAME, ES_PASSWORD and ES_TOTP_SECRET are not set, so the Windows files are unsigned.'
+            'enabled=false' | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+          } elseif ($set.Count -lt 3) {
+            throw 'Set all of ES_USERNAME, ES_PASSWORD and ES_TOTP_SECRET to sign, or none to build unsigned.'
+          } else {
+            'enabled=true' | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+          }
+      - name: Install SSL.com CodeSignTool
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          # CodeSignTool v1.3.0 for Windows from SSL.com's release, the version its eSigner action uses.
+          $zip = Join-Path $env:RUNNER_TEMP 'CodeSignTool-v1.3.0-windows.zip'
+          Invoke-WebRequest -Uri 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.0/CodeSignTool-v1.3.0-windows.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne 'e22094505decbe622afe5b0c27abc618ed2ba179bd94f3450490352399d5ef2a') {
+            throw 'CodeSignTool SHA-256 mismatch.'
+          }
+          $tool = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'CodeSignTool')
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tool.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract CodeSignTool.' }
+          "CODE_SIGN_TOOL_PATH=$($tool.FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Install Inno Setup and fetch the pinned WebView2 bootstrapper
+        shell: pwsh
+        env:
+          WEBVIEW2_BOOTSTRAPPER_URL: ${{ vars.WEBVIEW2_BOOTSTRAPPER_URL }}
+          WEBVIEW2_BOOTSTRAPPER_SHA256: ${{ vars.WEBVIEW2_BOOTSTRAPPER_SHA256 }}
+        run: |
+          if ($env:WEBVIEW2_BOOTSTRAPPER_URL -notmatch '^https://' -or
+              $env:WEBVIEW2_BOOTSTRAPPER_SHA256 -notmatch '^[0-9a-f]{64}$') {
+            throw 'Set WEBVIEW2_BOOTSTRAPPER_URL and WEBVIEW2_BOOTSTRAPPER_SHA256 to a reviewed Microsoft bootstrapper.'
+          }
+          $bootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest -Uri $env:WEBVIEW2_BOOTSTRAPPER_URL -OutFile $bootstrapper
+          if ((Get-FileHash -LiteralPath $bootstrapper).Hash -ne $env:WEBVIEW2_BOOTSTRAPPER_SHA256) {
+            throw 'WebView2 bootstrapper SHA-256 mismatch.'
+          }
+          $innoInstaller = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.1.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe' -OutFile $innoInstaller
+          if ((Get-FileHash -LiteralPath $innoInstaller).Hash -ne '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0') {
+            throw 'Inno Setup installer SHA-256 mismatch.'
+          }
+          $innoDir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          $process = Start-Process -FilePath $innoInstaller -ArgumentList '/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$innoDir`"" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Inno Setup installation failed.' }
+          # Inno Setup 6.7.1 keeps these translations outside its installer.
+          $translations = @{
+            'ChineseSimplified.isl' = '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'
+            'ChineseTraditional.isl' = 'ab22b0ebf82969d1c9a7208e0e9f60e5119c0c95b9dacc00eb8e5582c7d3c604'
+          }
+          foreach ($translation in $translations.GetEnumerator()) {
+            $file = Join-Path $innoDir (Join-Path 'Languages' $translation.Key)
+            $url = "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_1/Files/Languages/Unofficial/$($translation.Key)"
+            Invoke-WebRequest -Uri $url -OutFile $file
+            if ((Get-FileHash -LiteralPath $file).Hash -ne $translation.Value) {
+              throw "Inno Setup translation hash mismatch: $($translation.Key)."
+            }
+          }
+      # Compile before the signing secrets enter the environment, so build scripts never see them.
+      # The installer step then finds the build up to date.
+      - name: Build the x64 executable
+        shell: pwsh
+        run: |
+          $target = 'x86_64-pc-windows-msvc'
+          rustup target add $target
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install the Windows Rust target.' }
+          cargo build --locked --release --target $target -p tsuzuki-windows --bins
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build Tsuzuki.' }
+      - name: Build the x64 installer and standalone executable
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          ES_USERNAME: ${{ steps.signing.outputs.enabled == 'true' && secrets.ES_USERNAME || '' }}
+          ES_PASSWORD: ${{ steps.signing.outputs.enabled == 'true' && secrets.ES_PASSWORD || '' }}
+          ES_TOTP_SECRET: ${{ steps.signing.outputs.enabled == 'true' && secrets.ES_TOTP_SECRET || '' }}
+          CREDENTIAL_ID: ${{ steps.signing.outputs.enabled == 'true' && secrets.CREDENTIAL_ID || '' }}
+        run: |
+          $target = 'x86_64-pc-windows-msvc'
+          $output = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'release')
+          $build = @{
+            InnoCompiler = Join-Path $env:RUNNER_TEMP 'InnoSetup/ISCC.exe'
+            WebViewBootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            OutputDirectory = $output.FullName
+          }
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            # Inno Setup signs tsuzuki.exe in place, the uninstaller and Setup through this command.
+            $signer = Join-Path $env:GITHUB_WORKSPACE 'platforms/windows/installer/esigner-sign.ps1'
+            $build.SignCommand = "pwsh.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `$q$signer`$q `$f"
+          }
+          ./platforms/windows/installer/build.ps1 @build
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Cargo metadata.' }
+          $name = "Tsuzuki-$env:TSUZUKI_VERSION-windows-x64.exe"
+          $file = Join-Path $output.FullName $name
+          Copy-Item -LiteralPath (Join-Path $metadata.target_directory "$target/release/tsuzuki.exe") -Destination $file
+          $hash = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "$file.sha256" -Encoding ascii
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            foreach ($exe in Get-ChildItem -LiteralPath $output.FullName -Filter '*.exe') {
+              $signature = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+              if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+                throw "$($exe.Name) is not signed and timestamped ($($signature.Status))."
+              }
+              "$($exe.Name): $($signature.SignerCertificate.Subject)"
+            }
+          }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event.repository.private == false
+        with:
+          subject-path: ${{ runner.temp }}/release/*.exe
+          create-storage-record: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: true
+
+  macos:
+    if: github.event_name == 'push'
+    runs-on: macos-26
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      TSUZUKI_CODESIGN_IDENTITY: '-'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the Apple silicon app
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          bash platforms/macos/build-prototype.sh "$PWD/target/TsuzukiLab.app"
+      - name: Install dmgbuild
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/python" -m pip install 'dmgbuild==1.6.7'
+      - name: Sign and notarize the macOS release
+        shell: bash
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+          TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+        run: |
+          : "${CERTIFICATE_BASE64:?Set MACOS_CERTIFICATE_BASE64}"
+          : "${CERTIFICATE_PASSWORD:?Set MACOS_CERTIFICATE_PASSWORD}"
+          : "${NOTARY_APPLE_ID:?Set MACOS_NOTARY_APPLE_ID}"
+          : "${NOTARY_PASSWORD:?Set MACOS_NOTARY_PASSWORD}"
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set MACOS_TEAM_ID." >&2; exit 1; }
+
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/signing.XXXXXX")"
+          keychain="$signing_dir/release.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$signing_dir"' EXIT
+          printf '%s' "$CERTIFICATE_BASE64" | base64 -D > "$signing_dir/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          curl --fail --silent --show-error --location \
+            https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+            --output "$signing_dir/DeveloperIDG2CA.cer"
+          security import "$signing_dir/DeveloperIDG2CA.cer" -k "$keychain"
+          security import "$signing_dir/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$signing_dir/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          keychains=("$keychain")
+          while IFS= read -r existing_keychain; do
+            keychains+=("$existing_keychain")
+          done < <(security list-keychains -d user | sed -n 's/^[[:space:]]*"\(.*\)"$/\1/p')
+          security list-keychains -d user -s "${keychains[@]}"
+
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            awk -v team="$TEAM_ID" '/"Developer ID Application: / && index($0, "(" team ")\"") { print $2 }')"
+          [[ "$identity" =~ ^[0-9A-F]{40}$ ]] || { echo "Expected one valid Developer ID Application identity for MACOS_TEAM_ID." >&2; exit 1; }
+          xcrun notarytool store-credentials TsuzukiRelease --keychain "$keychain" \
+            --apple-id "$NOTARY_APPLE_ID" --team-id "$TEAM_ID" --password "$NOTARY_PASSWORD"
+          unset CERTIFICATE_BASE64 CERTIFICATE_PASSWORD NOTARY_APPLE_ID NOTARY_PASSWORD
+
+          version="${GITHUB_REF_NAME#v}"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          TSUZUKI_SKIP_BUILD=1 TSUZUKI_DMG_SIGN_IDENTITY="$identity" \
+            TSUZUKI_DMGBUILD="$RUNNER_TEMP/dmgbuild/bin/dmgbuild" \
+            TSUZUKI_NOTARY_PROFILE=TsuzukiRelease TSUZUKI_NOTARY_KEYCHAIN="$keychain" \
+            bash platforms/macos/scripts/make-dmg.sh "$out/Tsuzuki-$version-macos.dmg"
+          hdiutil verify "$out/Tsuzuki-$version-macos.dmg"
+
+          app=target/TsuzukiLab.app
+          codesign --force --options runtime --timestamp --sign "$identity" "$app"
+          codesign --verify --strict --deep "$app"
+          ditto -c -k --keepParent "$app" "$signing_dir/app.zip"
+          xcrun notarytool submit "$signing_dir/app.zip" --keychain "$keychain" \
+            --keychain-profile TsuzukiRelease --wait --output-format json > "$signing_dir/notary-result.json"
+          test "$(plutil -extract status raw -o - "$signing_dir/notary-result.json")" = Accepted
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          ditto -c -k --keepParent "$app" "$out/Tsuzuki-$version-macos-arm64.zip"
+          cd "$out"
+          for file in *.dmg *.zip; do
+            shasum -a 256 "$file" > "$file.sha256"
+          done
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event.repository.private == false
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/*.dmg
+            ${{ runner.temp }}/release/*.zip
+          create-storage-record: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-release'
+          merge-multiple: true
+          path: release
+      - name: Verify and publish the release
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          files=(
+            "Tsuzuki-Setup-$version-x64.exe"
+            "Tsuzuki-$version-windows-x64.exe"
+            "Tsuzuki-$version-macos.dmg"
+            "Tsuzuki-$version-macos-arm64.zip"
+          )
+          assets=()
+          for file in "${files[@]}"; do
+            # Recompute the expected line, tolerating Windows CRLF in the sidecar.
+            test "$(sha256sum "$file")" = "$(tr -d '\r' < "$file.sha256")"
+            assets+=("$file" "$file.sha256")
+          done
+          # Copies under version-free names, so that
+          # https://github.com/OWNER/REPO/releases/latest/download/<name> always serves the newest
+          # installer. The bytes match the versioned files and their build attestations.
+          declare -A stable=(
+            [Tsuzuki-Setup-x64.exe]="Tsuzuki-Setup-$version-x64.exe"
+            [Tsuzuki-macos.dmg]="Tsuzuki-$version-macos.dmg"
+          )
+          for name in "${!stable[@]}"; do
+            cp -- "${stable[$name]}" "$name"
+            sha256sum "$name" > "$name.sha256"
+            assets+=("$name" "$name.sha256")
+          done
+          if draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" != true ]; then
+              echo "Release $GITHUB_REF_NAME is already published." >&2
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          # releases/latest skips drafts and pre-releases, so publish as the latest full release.
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest

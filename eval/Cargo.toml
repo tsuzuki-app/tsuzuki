@@ -1,0 +1,22 @@
+[package]
+name = "tsuzuki-eval"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Runs the prediction pipeline on a data set of writing, against a real model, and scores the candidates"
+
+[[bin]]
+name = "tsuzuki-eval"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tsuzuki-core = { path = "../core" }
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+mock-api = { path = "../tools/mock-api" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

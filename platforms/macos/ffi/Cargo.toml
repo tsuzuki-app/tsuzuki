@@ -1,0 +1,23 @@
+[package]
+name = "tsuzuki-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "UniFFI bindings that expose the Tsuzuki core to the macOS Swift shell."
+
+[lib]
+name = "tsuzuki_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tsuzuki-core = { path = "../../../core" }
+uniffi = "0.31"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]

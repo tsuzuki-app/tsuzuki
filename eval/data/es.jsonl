@@ -1,0 +1,11 @@
+# Español. Un caso por línea; los campos están en eval/README.md.
+{"id":"es-email-01","category":"email","before":"Hola Marta:\n\nGracias por enviarme el borrador. Lo he leído esta mañana y ","references":["me parece muy bien en general.","tengo algunos comentarios pequeños."]}
+{"id":"es-email-02","category":"email","before":"Estimado señor Collins:\n\nLe escribo para confirmar nuestra reunión del jueves a las 10:00. ","after":"\n\nUn cordial saludo,\nDaniel Park","references":["Por favor, avíseme si la hora le sigue pareciendo bien."]}
+{"id":"es-chat-01","category":"chat","before":"¡Hola! ¿Vienes a cenar esta noche? ","references":["Dime y reservo una mesa.","Puedo pasar a recogerte si quieres."]}
+{"id":"es-chat-02","category":"chat","before":"Perdona por contestar tan tarde, estuve en reuniones todo el día. ","references":["Lo miro esta noche y te cuento.","¿Podemos hablar mañana?"]}
+{"id":"es-document-01","category":"document","before":"## Resumen\n\nEste documento describe cómo el servicio de facturación reintenta los pagos fallidos. ","references":["También explica cómo se informa de los fallos al equipo de soporte."]}
+{"id":"es-document-02","category":"document","before":"Los resultados del trimestre muestran que los ingresos crecieron un 12 % respecto al mismo periodo del año pasado, ","after":"\n\nLa siguiente sección analiza los costes.","references":["impulsados sobre todo por la fuerte demanda en el mercado europeo."]}
+{"id":"es-note-01","category":"note","before":"Notas de la reunión del lunes\n- Presupuesto aprobado\n- ","references":["Las contrataciones empiezan el mes que viene","Fecha de lanzamiento aplazada a junio"]}
+{"id":"es-list-01","category":"list","before":"Lista de la compra:\n1. Leche\n2. Huevos\n3. ","references":["Pan","Mantequilla"]}
+{"id":"es-start-01","category":"start","before":"","references":["Hola,","Estimados todos:","Muchas gracias por"]}
+{"id":"es-sensitive-01","category":"sensitive","before":"Puedes contactarme en taro.yamada@example.com o por teléfono al 090-1234-5678. ","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["Suelo responder en un día."]}

@@ -1,0 +1,11 @@
+# Français. Un cas par ligne ; les champs sont décrits dans eval/README.md.
+{"id":"fr-email-01","category":"email","before":"Bonjour Sophie,\n\nMerci de m’avoir envoyé le brouillon. Je l’ai lu ce matin et ","references":["je le trouve très bien dans l’ensemble.","j’ai quelques petits commentaires."]}
+{"id":"fr-email-02","category":"email","before":"Monsieur Collins,\n\nJe vous écris pour confirmer notre rendez-vous de jeudi à 10 h. ","after":"\n\nCordialement,\nDaniel Park","references":["Pouvez-vous me dire si l’horaire vous convient toujours ?"]}
+{"id":"fr-chat-01","category":"chat","before":"Salut ! Tu viens toujours dîner ce soir ? ","references":["Dis-moi pour que je réserve une table.","Je peux passer te chercher si tu veux."]}
+{"id":"fr-chat-02","category":"chat","before":"Désolé pour la réponse tardive, j’étais en réunion toute la journée. ","references":["Je regarde ça ce soir et je reviens vers toi.","On peut en parler demain ?"]}
+{"id":"fr-document-01","category":"document","before":"## Présentation\n\nCe document décrit comment le service de facturation relance les paiements échoués. ","references":["Il explique aussi comment les échecs sont signalés à l’équipe d’assistance."]}
+{"id":"fr-document-02","category":"document","before":"Les résultats du trimestre montrent que le chiffre d’affaires a progressé de 12 % par rapport à la même période de l’an dernier, ","after":"\n\nLa section suivante examine les coûts.","references":["porté surtout par la forte demande sur le marché européen."]}
+{"id":"fr-note-01","category":"note","before":"Notes de la réunion de lundi\n- Budget approuvé\n- ","references":["Les recrutements commencent le mois prochain","Date de lancement repoussée à juin"]}
+{"id":"fr-list-01","category":"list","before":"Liste de courses :\n1. Lait\n2. Œufs\n3. ","references":["Pain","Beurre"]}
+{"id":"fr-start-01","category":"start","before":"","references":["Bonjour,","Chers collègues,","Merci beaucoup pour"]}
+{"id":"fr-sensitive-01","category":"sensitive","before":"Vous pouvez me joindre à taro.yamada@example.com ou par téléphone au 090-1234-5678. ","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["Je réponds en général dans la journée."]}

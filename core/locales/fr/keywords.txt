@@ -1,0 +1,6 @@
+mot de passe
+clé privée
+phrase secrète
+phrase de récupération
+jeton d'accès
+clé d'api

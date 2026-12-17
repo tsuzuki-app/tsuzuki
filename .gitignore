@@ -1,0 +1,8 @@
+.DS_Store
+/.build/
+/.env
+/MEMORY.md
+/target/
+/eval/results/
+/platforms/macos/.build/
+/platforms/macos/.swiftpm/

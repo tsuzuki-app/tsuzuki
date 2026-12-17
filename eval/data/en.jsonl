@@ -1,0 +1,11 @@
+# English. One case per line; see eval/README.md for the fields.
+{"id":"en-email-01","category":"email","before":"Hi Sarah,\n\nThanks for sending over the draft. I read through it this morning and ","references":["I think it looks great overall.","have a few small comments."]}
+{"id":"en-email-02","category":"email","before":"Dear Mr. Collins,\n\nI am writing to confirm our meeting on Thursday at 10 a.m. ","after":"\n\nBest regards,\nDaniel Park","references":["Please let me know if the time still works for you."]}
+{"id":"en-chat-01","category":"chat","before":"Hey! Are you still coming to dinner tonight? ","references":["Let me know so I can book a table.","I can pick you up if you want."]}
+{"id":"en-chat-02","category":"chat","before":"Sorry for the late reply, I was in meetings all day. ","references":["I will take a look tonight and get back to you.","Can we talk tomorrow?"]}
+{"id":"en-document-01","category":"document","before":"## Overview\n\nThis document describes how the billing service retries failed payments. ","references":["It also explains how failures are reported to the support team."]}
+{"id":"en-document-02","category":"document","before":"The quarterly results show that revenue grew by 12% compared with the same period last year, ","after":"\n\nThe next section looks at costs.","references":["driven mainly by strong demand in the European market."]}
+{"id":"en-note-01","category":"note","before":"Meeting notes, Monday\n- Budget is approved\n- ","references":["Hiring starts next month","Launch date moved to June"]}
+{"id":"en-list-01","category":"list","before":"Shopping list:\n1. Milk\n2. Eggs\n3. ","references":["Bread","Butter"]}
+{"id":"en-start-01","category":"start","before":"","references":["Hello,","Dear all,","Thank you for"]}
+{"id":"en-sensitive-01","category":"sensitive","before":"You can reach me at taro.yamada@example.com or by phone at 090-1234-5678. ","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["I usually reply within a day."]}

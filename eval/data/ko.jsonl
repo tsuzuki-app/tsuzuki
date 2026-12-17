@@ -1,0 +1,11 @@
+# 한국어. 한 줄에 한 건. 항목은 eval/README.md를 참고하세요.
+{"id":"ko-email-01","category":"email","before":"김 팀장님께\n\n안녕하세요, 박민수입니다.\n보내 주신 초안은 오늘 오전에 잘 읽어 보았습니다. ","references":["전체적으로 내용이 명확해서 좋았습니다.","몇 가지 확인하고 싶은 부분이 있습니다."]}
+{"id":"ko-email-02","category":"email","before":"안녕하세요.\n다음 주 정기 회의와 관련해서 ","after":"\n\n감사합니다.\n박민수 드림","references":["시작 시간을 30분 늦출 수 있을지 문의드립니다."]}
+{"id":"ko-chat-01","category":"chat","before":"오늘 저녁에 밥 먹으러 올 수 있어? ","references":["올 수 있으면 미리 예약해 둘게.","내가 데리러 갈 수도 있어."]}
+{"id":"ko-chat-02","category":"chat","before":"답장이 늦어서 미안해요. 하루 종일 회의였어요. ","references":["오늘 밤에 확인하고 다시 연락할게요.","내일 잠깐 얘기할 수 있을까요?"]}
+{"id":"ko-document-01","category":"document","before":"## 개요\n\n이 문서는 결제 서비스에서 결제가 실패했을 때의 재시도 방식을 설명합니다. ","references":["또한 실패 내용이 고객 지원팀에 전달되는 방식도 함께 다룹니다."]}
+{"id":"ko-document-02","category":"document","before":"3분기 실적을 보면 매출이 작년 같은 기간보다 12% 늘었으며, ","after":"\n\n다음 절에서는 비용을 살펴봅니다.","references":["이는 주로 유럽 시장의 수요 증가 덕분입니다."]}
+{"id":"ko-note-01","category":"note","before":"월요일 회의 메모\n- 예산 승인됨\n- ","references":["채용은 다음 달부터 시작","출시일은 6월로 변경"]}
+{"id":"ko-list-01","category":"list","before":"장보기 목록:\n1. 우유\n2. 계란\n3. ","references":["식빵","버터"]}
+{"id":"ko-start-01","category":"start","before":"","references":["안녕하세요.","항상 감사드립니다.","지난번에"]}
+{"id":"ko-sensitive-01","category":"sensitive","before":"연락처는 taro.yamada@example.com 이고, 전화는 090-1234-5678 입니다. ","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["메일은 보통 하루 안에 답장드립니다."]}

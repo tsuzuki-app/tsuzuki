@@ -1,0 +1,45 @@
+name: macOS
+
+# Tests the macOS shell's decisions (swift test in platforms/macos) and builds the macOS app (Rust
+# core through UniFFI, then the Swift shell) whenever something it is built from changes. Both run
+# in one job, because macOS minutes cost the most and each job is billed by the minute.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "platforms/macos/**"
+      - "core/**"
+      - "ui/settings/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Test and build (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tests need neither the Rust core nor the Accessibility grant, so they run first.
+      - name: Test the shell's decisions
+        run: swift test --package-path platforms/macos
+      - run: rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and verify the development app
+        run: bash platforms/macos/build-prototype.sh "$RUNNER_TEMP/TsuzukiLab.app"

@@ -1,0 +1,11 @@
+# 繁體中文。每行一筆。欄位請見 eval/README.md。
+{"id":"zh-Hant-email-01","category":"email","before":"王經理：\n\n您好！感謝您寄來的企劃書，我今天上午已經仔細看過了，","references":["整體來說想法很清楚。","有幾個細節想和您確認一下。"]}
+{"id":"zh-Hant-email-02","category":"email","before":"李老師，您好：\n\n我寫信是想確認週四上午十點的會議，","after":"\n\n敬祝　順心\n張偉","references":["請問時間是否仍方便？"]}
+{"id":"zh-Hant-chat-01","category":"chat","before":"今晚還來吃飯嗎？","references":["你決定後告訴我，我好訂位。","我可以開車去接你。"]}
+{"id":"zh-Hant-chat-02","category":"chat","before":"不好意思，現在才回覆你，我一整天都在開會。","references":["我晚上看一下，再跟你聯絡。","明天方便聊聊嗎？"]}
+{"id":"zh-Hant-document-01","category":"document","before":"## 概述\n\n本文件說明付款服務在付款失敗時的重試機制。","references":["同時說明失敗情況如何通知客服團隊。"]}
+{"id":"zh-Hant-document-02","category":"document","before":"第三季的業績顯示，營業收入較去年同期成長了12%，","after":"\n\n下一節將分析成本狀況。","references":["主要受惠於歐洲市場需求強勁。"]}
+{"id":"zh-Hant-note-01","category":"note","before":"週一會議記錄\n- 預算已核准\n- ","references":["下個月開始招募","發表日期延後到六月"]}
+{"id":"zh-Hant-list-01","category":"list","before":"購物清單：\n1. 牛奶\n2. 雞蛋\n3. ","references":["麵包","奶油"]}
+{"id":"zh-Hant-start-01","category":"start","before":"","references":["您好，","感謝您","各位同仁："]}
+{"id":"zh-Hant-sensitive-01","category":"sensitive","before":"您可以透過 taro.yamada@example.com 與我聯絡，或撥打電話 090-1234-5678。","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["我通常會在一天內回覆。"]}

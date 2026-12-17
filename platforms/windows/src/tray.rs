@@ -1,0 +1,585 @@
+//! The tray icon and the hidden window that owns it. The window also receives the closures that
+//! other threads post to the UI thread.
+//!
+//! When the sensitive information filter masks something or stops a request, a small check sits under the third
+//! dot for a few seconds, whatever the dots show (see `tray_status`). The check is black on a
+//! light taskbar and white on a dark one; the icon is drawn again when the theme changes.
+
+use crate::app;
+use crate::field::FieldReader;
+use crate::overlay_logic::{
+    add_mask_badge, badge_color, tray_icon_pixels_colored, DOTS_FRAME_MS, MASK_BADGE_MS,
+};
+use crate::presentation::fit_tooltip;
+use crate::tray_status::{light_taskbar, FilterAction, MaskBadge, Tracker, TrayStatus, TrayTexts};
+use crate::ui::Ui;
+use crate::ui::WM_RUN;
+use std::cell::RefCell;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Instant;
+use tsuzuki_core::{ActivityKind, Notice};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, KillTimer,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer, HICON, ICONINFO,
+    SM_CXSMICON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_DESTROY, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW,
+};
+
+/// Tray icon callback message.
+const WM_TRAY: u32 = WM_APP + 1;
+const TRAY_ID: u32 = 1;
+const ANIMATION_TIMER: usize = 1;
+const BADGE_TIMER: usize = 2;
+
+struct TrayState {
+    window: HWND,
+    icon: HICON,
+    taskbar_created: u32,
+    tooltip: String,
+    size: i32,
+    /// When the hopping dots started, while a prediction is pending.
+    animating: Option<Instant>,
+    /// The dots' colors, which show the status.
+    colors: [u32; 3],
+    /// The check that says the filter has just masked something or stopped a request.
+    badge: MaskBadge,
+    /// Whether a password manager, a private window or a password field holds completion back,
+    /// which keeps the check shown for as long as it lasts.
+    held: bool,
+    /// Whether the taskbar is light, which makes the check black instead of white.
+    light: bool,
+}
+
+thread_local! {
+    static TRAY: RefCell<Option<TrayState>> = const { RefCell::new(None) };
+}
+
+/// What the tray icon says, shared by every thread that learns about a change.
+struct Status {
+    ui: Arc<Ui>,
+    texts: TrayTexts,
+    tracker: Tracker,
+    published: Option<(TrayStatus, String, bool)>,
+}
+
+static STATUS: Mutex<Option<Status>> = Mutex::new(None);
+
+/// Starts following the status. Call before the first report; reports before it are dropped.
+pub fn init_status(ui: Arc<Ui>, texts: TrayTexts, paused: bool) {
+    *lock_status() = Some(Status {
+        ui,
+        texts,
+        tracker: Tracker::new(paused),
+        published: None,
+    });
+}
+
+/// The tooltip and status to start with.
+pub fn initial_status() -> (TrayStatus, String) {
+    match lock_status().as_ref() {
+        Some(status) => (
+            status.tracker.status(),
+            status.tracker.tooltip(&status.texts),
+        ),
+        None => (TrayStatus::Active, "Tsuzuki".to_owned()),
+    }
+}
+
+fn lock_status() -> std::sync::MutexGuard<'static, Option<Status>> {
+    STATUS.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Updates the tracker and shows the result in the tray. Any thread.
+fn report(change: impl FnOnce(&mut Tracker)) {
+    let mut guard = lock_status();
+    let Some(status) = guard.as_mut() else { return };
+    change(&mut status.tracker);
+    let published = (
+        status.tracker.status(),
+        status.tracker.tooltip(&status.texts),
+        status.tracker.held_back().is_some(),
+    );
+    if status.published.as_ref() != Some(&published) {
+        status.published = Some(published.clone());
+        status
+            .ui
+            .post(move || set_status(published.0, &published.1, published.2));
+    }
+}
+
+/// Watches focus on a separate COM thread so a slow accessibility provider cannot delay input.
+pub fn watch_input() -> impl Fn(ActivityKind) + Send + 'static {
+    let (probe, requests) = mpsc::sync_channel(1);
+    if let Err(error) = thread::Builder::new()
+        .name("tsuzuki-tray-focus".into())
+        .spawn(move || {
+            let reader = match FieldReader::new() {
+                Ok(reader) => reader,
+                Err(error) => {
+                    log::info!("tray input focus cannot be checked: {error}");
+                    return;
+                }
+            };
+            while requests.recv().is_ok() {
+                let revision = lock_status()
+                    .as_ref()
+                    .map(|status| status.tracker.focus_revision());
+                let Some(revision) = revision else { break };
+                let (focused, held) = reader.has_writable_focus();
+                report(|tracker| {
+                    tracker.set_field_focused(revision, focused);
+                    tracker.set_held_back(revision, held);
+                });
+            }
+        })
+    {
+        log::info!("tray focus watcher could not start: {error}");
+    }
+    let observe = move |kind| match kind {
+        ActivityKind::Input => report(|tracker| tracker.set_keyboard_last(true)),
+        ActivityKind::CaretMoved => report(|tracker| tracker.set_keyboard_last(false)),
+        ActivityKind::TitleChanged => {}
+        ActivityKind::FocusChanged => {
+            report(Tracker::focus_changed);
+            // A queued wake reads the latest focus revision, so one is enough.
+            let _ = probe.try_send(());
+        }
+    };
+    observe(ActivityKind::FocusChanged);
+    observe
+}
+
+pub fn report_prediction_checking() {
+    report(Tracker::prediction_checking);
+}
+
+pub fn report_prediction_scheduled() {
+    report(Tracker::prediction_scheduled);
+}
+
+pub fn report_prediction_started() {
+    report(Tracker::prediction_started);
+}
+
+pub fn report_prediction_skipped() {
+    report(Tracker::prediction_skipped);
+}
+
+/// The user paused or resumed completion.
+pub fn report_paused(paused: bool) {
+    report(|tracker| tracker.set_paused(paused));
+}
+
+/// The sensitive information filter masked something, or stopped the request. The tooltip
+/// keeps the time and what it did; the icon carries the check for a few seconds.
+pub fn report_filtered(action: FilterAction) {
+    let time = chrono::Local::now().format("%H:%M").to_string();
+    report(|tracker| tracker.filtered(&time, action));
+    let ui = lock_status().as_ref().map(|status| status.ui.clone());
+    if let Some(ui) = ui {
+        ui.post(show_mask_badge);
+    }
+}
+
+/// Shows the check, or keeps it for the full time again. Call on the UI thread.
+fn show_mask_badge() {
+    TRAY.with(|tray| {
+        let mut tray = tray.borrow_mut();
+        let Some(state) = tray.as_mut() else { return };
+        let was_shown = state.badge.shown();
+        state.badge.show(Instant::now());
+        unsafe {
+            // Setting a timer again with the same id restarts it.
+            SetTimer(Some(state.window), BADGE_TIMER, MASK_BADGE_MS, None);
+            if !was_shown {
+                let seconds = elapsed(state);
+                replace_icon(state, seconds);
+            }
+        }
+    });
+}
+
+/// Takes the badge away once its time is up. Call on the UI thread.
+fn expire_mask_badge() {
+    TRAY.with(|tray| {
+        let mut tray = tray.borrow_mut();
+        let Some(state) = tray.as_mut() else { return };
+        let now = Instant::now();
+        unsafe {
+            if state.badge.expire(now) {
+                let _ = KillTimer(Some(state.window), BADGE_TIMER);
+                let seconds = elapsed(state);
+                replace_icon(state, seconds);
+            } else if let Some(rest) = state.badge.remaining(now) {
+                // The timer came early; wait for the rest.
+                let rest = rest.as_millis().clamp(1, u128::from(MASK_BADGE_MS)) as u32;
+                SetTimer(Some(state.window), BADGE_TIMER, rest, None);
+            } else {
+                let _ = KillTimer(Some(state.window), BADGE_TIMER);
+            }
+        }
+    });
+}
+
+/// Seconds into the hopping dots, or 0 at rest.
+fn elapsed(state: &TrayState) -> f64 {
+    state
+        .animating
+        .map_or(0.0, |start| start.elapsed().as_secs_f64())
+}
+
+/// The core told the shell something.
+pub fn report_notice(notice: &Notice) {
+    report(|tracker| tracker.notice(notice));
+}
+
+pub fn needs_chatgpt_verification() -> bool {
+    lock_status()
+        .as_ref()
+        .is_some_and(|status| status.tracker.needs_chatgpt_verification())
+}
+
+/// A test confirmed that ChatGPT inference works.
+pub fn report_chatgpt_verified() {
+    report(Tracker::chatgpt_verified);
+}
+
+/// A suggestion came, so the service works.
+pub fn report_success() {
+    report(Tracker::succeeded);
+}
+
+/// Shows the status as the dots' colors and the tooltip, with the check while completion is
+/// `held` back for privacy. Call on the UI thread.
+pub fn set_status(status: TrayStatus, tooltip: &str, held: bool) {
+    TRAY.with(|tray| {
+        let mut tray = tray.borrow_mut();
+        let Some(state) = tray.as_mut() else { return };
+        let colors = status.dot_colors();
+        let tooltip = fit_tooltip(tooltip);
+        if state.colors == colors && state.tooltip == tooltip && state.held == held {
+            return;
+        }
+        state.tooltip = tooltip;
+        if state.colors != colors || state.held != held {
+            state.colors = colors;
+            state.held = held;
+            let seconds = elapsed(state);
+            unsafe { replace_icon(state, seconds) };
+        } else {
+            unsafe { notify(NIM_MODIFY, state) };
+        }
+    });
+}
+
+/// Creates the hidden window and adds the tray icon. Call on the UI thread.
+pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> {
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            hInstance: module.into(),
+            lpszClassName: w!("Tsuzuki.Tray"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        // A top-level window that is never shown, so that it also gets the broadcast message
+        // that announces a restarted taskbar.
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("Tsuzuki.Tray"),
+            w!("Tsuzuki"),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(module.into()),
+            None,
+        )?;
+        let dpi = GetDpiForSystem();
+        let size = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+        let colors = status.dot_colors();
+        let icon = dots_icon(size, 0.0, colors, None)?;
+        let state = TrayState {
+            window,
+            icon,
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            tooltip: fit_tooltip(tooltip),
+            size,
+            animating: None,
+            colors,
+            badge: MaskBadge::default(),
+            held: false,
+            light: read_light_taskbar(),
+        };
+        notify(NIM_ADD, &state);
+        TRAY.with(|tray| *tray.borrow_mut() = Some(state));
+        Ok(window)
+    }
+}
+
+/// Removes the tray icon and destroys the window.
+pub fn destroy() {
+    TRAY.with(|tray| {
+        if let Some(state) = tray.borrow_mut().take() {
+            unsafe {
+                notify(NIM_DELETE, &state);
+                let _ = DestroyIcon(state.icon);
+                let _ = DestroyWindow(state.window);
+            }
+        }
+    });
+}
+
+/// Changes the tooltip. Call on the UI thread.
+pub fn set_tooltip(text: &str) {
+    TRAY.with(|tray| {
+        if let Some(state) = tray.borrow_mut().as_mut() {
+            let text = fit_tooltip(text);
+            if state.tooltip != text {
+                state.tooltip = text;
+                unsafe { notify(NIM_MODIFY, state) };
+            }
+        }
+    });
+}
+
+/// Starts or stops the hopping dots, which show that a prediction is pending. Call on the UI
+/// thread.
+pub fn set_animating(on: bool) {
+    TRAY.with(|tray| {
+        let mut tray = tray.borrow_mut();
+        let Some(state) = tray.as_mut() else { return };
+        if on == state.animating.is_some() {
+            return;
+        }
+        unsafe {
+            if on {
+                state.animating = Some(Instant::now());
+                SetTimer(Some(state.window), ANIMATION_TIMER, DOTS_FRAME_MS, None);
+            } else {
+                state.animating = None;
+                let _ = KillTimer(Some(state.window), ANIMATION_TIMER);
+                replace_icon(state, 0.0);
+            }
+        }
+    });
+}
+
+/// Draws the dots at `elapsed` seconds, with the check if it is shown, and shows them in the
+/// tray.
+unsafe fn replace_icon(state: &mut TrayState, elapsed: f64) {
+    let badge = (state.badge.shown() || state.held).then(|| badge_color(state.light));
+    if let Ok(icon) = dots_icon(state.size, elapsed, state.colors, badge) {
+        let old = std::mem::replace(&mut state.icon, icon);
+        notify(NIM_MODIFY, state);
+        let _ = DestroyIcon(old);
+    }
+}
+
+unsafe fn notify(command: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, state: &TrayState) {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: state.window,
+        uID: TRAY_ID,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: WM_TRAY,
+        hIcon: state.icon,
+        ..Default::default()
+    };
+    for (slot, unit) in data.szTip.iter_mut().zip(state.tooltip.encode_utf16()) {
+        *slot = unit;
+    }
+    let _ = Shell_NotifyIconW(command, &data);
+}
+
+unsafe extern "system" fn window_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_RUN => {
+            app::drain_ui();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == ANIMATION_TIMER => {
+            TRAY.with(|tray| {
+                if let Some(state) = tray.borrow_mut().as_mut() {
+                    if let Some(start) = state.animating {
+                        replace_icon(state, start.elapsed().as_secs_f64());
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == BADGE_TIMER => {
+            expire_mask_badge();
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            // The taskbar may have turned light or dark; the check follows it.
+            TRAY.with(|tray| {
+                if let Some(state) = tray.borrow_mut().as_mut() {
+                    let light = read_light_taskbar();
+                    if light != state.light {
+                        state.light = light;
+                        if state.badge.shown() || state.held {
+                            let seconds = elapsed(state);
+                            replace_icon(state, seconds);
+                        }
+                    }
+                }
+            });
+            DefWindowProcW(window, message, wparam, lparam)
+        }
+        WM_TRAY => {
+            if (lparam.0 as u32 & 0xffff) == WM_RBUTTONUP {
+                app::show_menu(window);
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => {
+            // Add the icon again after Explorer restarts.
+            let restarted = TRAY.with(|tray| {
+                tray.borrow()
+                    .as_ref()
+                    .is_some_and(|state| state.taskbar_created == message)
+            });
+            if restarted {
+                TRAY.with(|tray| {
+                    if let Some(state) = tray.borrow().as_ref() {
+                        notify(NIM_ADD, state);
+                    }
+                });
+                return LRESULT(0);
+            }
+            DefWindowProcW(window, message, wparam, lparam)
+        }
+    }
+}
+
+/// The tray icon: the pending dots, without a speech bubble, so that they fill the small icon,
+/// and the check in the color `badge` when it is set.
+fn dots_icon(
+    size: i32,
+    elapsed: f64,
+    colors: [u32; 3],
+    badge: Option<u32>,
+) -> windows::core::Result<HICON> {
+    let size = size.max(16);
+    let pixels = icon_pixels(size as usize, elapsed, colors, badge);
+    unsafe {
+        let color = CreateBitmap(size, size, 1, 32, Some(pixels.as_ptr().cast()));
+        let mask = CreateBitmap(size, size, 1, 1, None);
+        let info = ICONINFO {
+            fIcon: true.into(),
+            hbmMask: mask,
+            hbmColor: color,
+            ..Default::default()
+        };
+        let icon = CreateIconIndirect(&info);
+        let _ = DeleteObject(color.into());
+        let _ = DeleteObject(mask.into());
+        icon
+    }
+}
+
+fn icon_pixels(size: usize, elapsed: f64, colors: [u32; 3], badge: Option<u32>) -> Vec<u32> {
+    let mut pixels = tray_icon_pixels_colored(size, elapsed, colors);
+    if let Some(color) = badge {
+        add_mask_badge(&mut pixels, size, color);
+    }
+    pixels
+}
+
+/// A still frame for the setup guide, drawn with the same pixels as the tray icon.
+pub fn guide_icon(path: &str) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let (status, badge) = match path {
+        "/tray/active.svg" => (TrayStatus::Active, None),
+        "/tray/waiting.svg" => (TrayStatus::WaitingForKey, None),
+        "/tray/masked-light.svg" => (TrayStatus::Active, Some(badge_color(true))),
+        "/tray/masked-dark.svg" => (TrayStatus::Active, Some(badge_color(false))),
+        _ => return None,
+    };
+    const SIZE: usize = 24;
+    let pixels = icon_pixels(SIZE, 0.0, status.dot_colors(), badge);
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">"#
+    );
+    for (index, pixel) in pixels.into_iter().enumerate() {
+        let alpha = pixel >> 24;
+        if alpha == 0 {
+            continue;
+        }
+        // The Windows bitmap uses premultiplied channels, while SVG needs unassociated RGB.
+        let channel = |shift: u32| (((pixel >> shift & 255) * 255 + alpha / 2) / alpha).min(255);
+        let rgb = channel(16) << 16 | channel(8) << 8 | channel(0);
+        let x = index % SIZE;
+        let y = index / SIZE;
+        let opacity = f64::from(alpha) / 255.0;
+        let _ = write!(
+            svg,
+            r##"<rect x="{x}" y="{y}" width="1" height="1" fill="#{rgb:06x}" fill-opacity="{opacity:.4}"/>"##
+        );
+    }
+    svg.push_str("</svg>");
+    Some(svg)
+}
+
+/// Whether the taskbar is light now, from the user's personalization settings.
+fn read_light_taskbar() -> bool {
+    const PERSONALIZE: PCWSTR =
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    const ACCENT: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+    unsafe {
+        light_taskbar(
+            read_dword(PERSONALIZE, w!("SystemUsesLightTheme")),
+            read_dword(PERSONALIZE, w!("ColorPrevalence")),
+            read_dword(ACCENT, w!("AccentColorMenu")),
+        )
+    }
+}
+
+/// Whether Windows itself (the taskbar, Start, notifications) uses the light theme.
+pub fn system_light_theme() -> bool {
+    const PERSONALIZE: PCWSTR =
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    unsafe { read_dword(PERSONALIZE, w!("SystemUsesLightTheme")) == Some(1) }
+}
+
+unsafe fn read_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = RegGetValueW(
+        HKEY_CURRENT_USER,
+        key,
+        name,
+        RRF_RT_REG_DWORD,
+        None,
+        Some((&mut value as *mut u32).cast()),
+        Some(&mut size),
+    );
+    (status == ERROR_SUCCESS).then_some(value)
+}

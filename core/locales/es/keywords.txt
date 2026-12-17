@@ -1,0 +1,6 @@
+contraseña
+clave privada
+frase semilla
+frase de recuperación
+token de acceso
+clave de api

@@ -1,0 +1,33 @@
+[package]
+name = "tsuzuki-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "tsuzuki_core"
+crate-type = ["rlib"]
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+fancy-regex = "0.16"
+getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+log = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "io-util"] }
+toml = "1"
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+insta = { version = "1", features = ["json"] }
+mock-api = { path = "../tools/mock-api" }
+proptest = "1"
+tokio = { version = "1", features = ["macros", "net", "io-util", "test-util"] }

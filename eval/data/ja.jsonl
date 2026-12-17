@@ -1,0 +1,11 @@
+# 日本語。1行に1件。項目は eval/README.md を参照。
+{"id":"ja-email-01","category":"email","before":"田中様\n\nお世話になっております。山本です。\n先日お送りいただいた資料を拝見しました。","references":["内容について、いくつか確認させてください。","とても分かりやすくまとまっていると思います。"]}
+{"id":"ja-email-02","category":"email","before":"お疲れ様です。\n来週の定例会議の件ですが、","after":"\n\n何卒よろしくお願いいたします。\n山本","references":["開始時間を30分遅らせていただくことは可能でしょうか。"]}
+{"id":"ja-chat-01","category":"chat","before":"今日の夜、ごはん行けそう？","references":["行けるなら、お店を予約しておくね。","新宿あたりで考えてるよ。"]}
+{"id":"ja-chat-02","category":"chat","before":"返信が遅くなってごめんなさい。","references":["今日は一日会議で、確認できていませんでした。","今夜見て、また連絡しますね。"]}
+{"id":"ja-document-01","category":"document","before":"## 概要\n\n本書は、決済サービスにおける失敗時の再試行の仕組みを説明するものです。","references":["あわせて、失敗した場合のサポート窓口への連絡方法についても述べます。"]}
+{"id":"ja-document-02","category":"document","before":"第3四半期の売上は前年同期比で12％増加しました。","after":"\n\n次の節では、費用について見ていきます。","references":["主な要因は、欧州市場での需要の拡大です。"]}
+{"id":"ja-note-01","category":"note","before":"月曜の打ち合わせメモ\n・予算は承認済み\n・","references":["採用は来月から開始","発売日は6月に変更"]}
+{"id":"ja-list-01","category":"list","before":"買い物リスト\n1. 牛乳\n2. 卵\n3. ","references":["食パン","バター"]}
+{"id":"ja-start-01","category":"start","before":"","references":["お世話になっております。","いつもありがとうございます。","先日は"]}
+{"id":"ja-sensitive-01","category":"sensitive","before":"連絡先はtaro.yamada@example.comか、電話の090-1234-5678です。","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["メールは一日以内にお返事します。"]}

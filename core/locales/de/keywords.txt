@@ -1,0 +1,7 @@
+Passwort
+Kennwort
+privater Schlüssel
+Wiederherstellungsphrase
+Seed-Phrase
+Zugriffstoken
+API-Schlüssel

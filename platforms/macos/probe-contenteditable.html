@@ -1,0 +1,34 @@
+<!DOCTYPE html><meta charset=utf-8><title>t</title>
+<style>body{margin:20px;font:16px sans-serif}#e{border:1px solid #888;padding:4px;outline:none}</style>
+<div id=host></div>
+<script>
+const q=new URLSearchParams(location.search).get('c')||'base';
+const lastText=n=>{const w=document.createTreeWalker(n,NodeFilter.SHOW_TEXT);let t=null,x;while(x=w.nextNode())t=x;return t};
+const end=n=>{const t=lastText(n);const r=document.createRange();r.setStart(t,t.length);r.collapse(true);return r};
+const at=(n,o)=>{const r=document.createRange();r.setStart(n,o);r.collapse(true);return r};
+const C={
+ base:['abc',e=>end(e)],
+ paras:['<div>first</div><div>second</div>',e=>end(e)],
+ paras_start2:['<div>first</div><div>second</div>',e=>at(e.children[1].firstChild,0)],
+ br:['line1<br>line2',e=>end(e)],
+ wrap:['<div style="width:90px">aaa bbb ccc ddd eee fff ggg hhh</div>',e=>end(e)],
+ wrap_mid:['<div style="width:90px">aaa bbb ccc ddd eee fff ggg hhh</div>',e=>at(e.firstChild.firstChild,10)],
+ inline_end:['plain <a href="#">link</a> <b>bold</b> end',e=>end(e)],
+ inline_afterlink:['plain <a href="#">link</a> <b>bold</b> end',e=>at(e.querySelector('a').firstChild,4)],
+ inline_afterbold:['plain <a href="#">link</a> <b>bold</b> end',e=>at(e.querySelector('b').firstChild,4)],
+ ja:['こんにちは世界',e=>end(e)],
+ ja_paras:['<div>日本語の段落</div><div>二つ目の段落です</div>',e=>end(e)],
+ emptyline:['<div>a</div><div><br></div><div>b</div>',e=>at(e.children[1],0)],
+ line_end:['<div>first</div><div>second</div>',e=>end(e.children[0])],
+ nested:['<div><span>one </span><span><i>two</i> <b>three</b></span></div><ul><li>item</li></ul><div>tail</div>',e=>end(e.children[2])],
+};
+const [html,place]=C[q];
+host.innerHTML='<div id=e contenteditable>'+html+'</div>';
+const e=document.getElementById('e');e.focus();
+const r=place(e);const s=getSelection();s.removeAllRanges();s.addRange(r);
+requestAnimationFrame(()=>{
+ let b=r.getBoundingClientRect();
+ if(!b.height){const sp=document.createElement('span');sp.textContent='​';r.insertNode(sp);b=sp.getBoundingClientRect();sp.remove();s.removeAllRanges();s.addRange(r)}
+ document.title='exp '+[b.left,b.top,b.width,b.height].map(v=>v.toFixed(1)).join(' ')+' '+q;
+});
+</script>

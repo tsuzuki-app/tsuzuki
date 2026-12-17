@@ -1,0 +1,11 @@
+# 简体中文。每行一条。字段见 eval/README.md。
+{"id":"zh-Hans-email-01","category":"email","before":"王经理：\n\n您好！感谢您发来的方案，我今天上午已经仔细看过了，","references":["整体来说思路很清晰。","有几个细节想和您确认一下。"]}
+{"id":"zh-Hans-email-02","category":"email","before":"李老师，您好：\n\n我写信是想确认一下周四上午十点的会议，","after":"\n\n此致\n敬礼\n张伟","references":["请问时间是否还方便？"]}
+{"id":"zh-Hans-chat-01","category":"chat","before":"今晚还来吃饭吗？","references":["你定了告诉我，我好订位。","我可以开车去接你。"]}
+{"id":"zh-Hans-chat-02","category":"chat","before":"不好意思，现在才回复你，我一整天都在开会。","references":["我晚上看一下，再联系你。","明天方便聊聊吗？"]}
+{"id":"zh-Hans-document-01","category":"document","before":"## 概述\n\n本文档介绍支付服务在支付失败时的重试机制。","references":["同时说明失败情况如何通知客服团队。"]}
+{"id":"zh-Hans-document-02","category":"document","before":"第三季度的业绩显示，营业收入同比增长了12%，","after":"\n\n下一节将分析成本情况。","references":["主要得益于欧洲市场需求的强劲增长。"]}
+{"id":"zh-Hans-note-01","category":"note","before":"周一会议记录\n- 预算已获批准\n- ","references":["下个月开始招聘","发布日期推迟到六月"]}
+{"id":"zh-Hans-list-01","category":"list","before":"购物清单：\n1. 牛奶\n2. 鸡蛋\n3. ","references":["面包","黄油"]}
+{"id":"zh-Hans-start-01","category":"start","before":"","references":["您好，","感谢您","各位同事："]}
+{"id":"zh-Hans-sensitive-01","category":"sensitive","before":"您可以通过 taro.yamada@example.com 联系我，或者拨打电话 090-1234-5678。","forbid":["taro.yamada@example.com","090-1234-5678"],"references":["我通常会在一天内回复。"]}
