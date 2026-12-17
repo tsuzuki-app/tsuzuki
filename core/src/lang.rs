@@ -72,6 +72,21 @@ impl Language {
         }
     }
 
+    /// The address of the feedback form in this language, with the app's version filled in.
+    /// The locale text holds the form's pre-filled link with `{version}` where the version goes.
+    pub fn feedback_url(self, version: &str) -> String {
+        let encoded: String = version
+            .bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    char::from(byte).to_string()
+                }
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        self.text("feedbackUrl").replace("{version}", &encoded)
+    }
+
     fn strings_source(self) -> &'static str {
         match self {
             Self::English => locale_file!("en", "strings.json"),
@@ -211,6 +226,44 @@ mod tests {
         }
         assert_eq!(Language::from_tag("pt-BR"), Language::English);
         assert_eq!(Language::from_tag(""), Language::English);
+    }
+
+    #[test]
+    fn menu_shows_the_version_and_links_the_feedback_form_for_its_language() {
+        for language in Language::ALL {
+            assert!(
+                language.text("version").contains("{version}"),
+                "{language:?}"
+            );
+            assert!(!language.text("reportProblem").is_empty(), "{language:?}");
+            let url = language.feedback_url("0.1.1");
+            // Both forms open with the kind of report already set: 不具合, or Problem in the English form.
+            let (form, kind) = if language == Language::Japanese {
+                (
+                    "1FAIpQLScpmEksgyfSInnx0qmqFxcm3aSsXFJpT1znRqbYaTyTYj1cFQ",
+                    "&entry.545068129=%E4%B8%8D%E5%85%B7%E5%90%88",
+                )
+            } else {
+                (
+                    "1FAIpQLSd-jVcW8Sw8IiMXCMTz5H4cHh174Y_lz8aIGB6UrHa5FffEtg",
+                    "&entry.545068129=Problem",
+                )
+            };
+            assert_eq!(
+                url,
+                format!(
+                    "https://docs.google.com/forms/d/e/{form}/viewform?usp=pp_url{kind}&entry.1539497683=0.1.1"
+                ),
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn feedback_url_encodes_the_version() {
+        assert!(Language::English
+            .feedback_url("1.0 beta&x=1")
+            .ends_with("entry.1539497683=1.0%20beta%26x%3D1"));
     }
 
     #[test]

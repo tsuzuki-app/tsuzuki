@@ -4,7 +4,7 @@
 
 Tsuzukiは、書きかけの文章の続きをカーソルの位置に提案する、Windows・macOS向けのオープンソースアプリです。いつものアプリで文章を書きながら、**Tab**で候補を挿入し、**Esc**で閉じられます。
 
-[**公式サイト・デモ**](https://tsuzuki-app.github.io/) · [GitHub Releases](https://github.com/tsuzuki-app/tsuzuki/releases)
+[**公式サイト・デモ**](https://tsuzuki-app.github.io/ja/) · [GitHub Releases](https://github.com/tsuzuki-app/tsuzuki/releases)
 
 ## Tsuzukiが送信する情報
 

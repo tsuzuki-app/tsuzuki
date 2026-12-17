@@ -25,14 +25,16 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW,
     MessageBoxW, PostMessageW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, MB_ICONERROR,
-    MB_OK, MB_SETFOREGROUND, MF_STRING, MSG, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_NULL,
+    MB_OK, MB_SETFOREGROUND, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
 };
 
 const MENU_PAUSE: usize = 1;
 const MENU_WELCOME: usize = 2;
 const MENU_QUIT: usize = 3;
 const MENU_DIAGNOSE_INPUT: usize = 4;
+const MENU_REPORT_PROBLEM: usize = 5;
+const MENU_VERSION: usize = 6;
 
 pub struct App {
     pub engine: Arc<Engine>,
@@ -277,12 +279,26 @@ pub(crate) fn show_menu(window: HWND) {
             },
         );
         item(MENU_WELCOME, &strings.welcome);
+        item(MENU_REPORT_PROBLEM, &strings.report_problem);
         if GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 {
             item(
                 MENU_DIAGNOSE_INPUT,
                 &Strings::current_language().text("diagnoseInputMenu"),
             );
         }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        // A line of text, not a command: it only tells the user which version is running.
+        let version = HSTRING::from(
+            strings
+                .version
+                .replace("{version}", env!("CARGO_PKG_VERSION")),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | MF_GRAYED,
+            MENU_VERSION,
+            PCWSTR(version.as_ptr()),
+        );
         item(MENU_QUIT, &strings.quit);
 
         let mut cursor = POINT::default();
@@ -330,6 +346,12 @@ fn handle_command(app: &Arc<App>, command: usize, settings: &tsuzuki_core::Setti
         }
         MENU_WELCOME => {
             if let Err(error) = open_welcome() {
+                show_error(&error);
+            }
+        }
+        MENU_REPORT_PROBLEM => {
+            let form = Strings::current_language().feedback_url(env!("CARGO_PKG_VERSION"));
+            if let Err(error) = open_url(&form) {
                 show_error(&error);
             }
         }
@@ -396,8 +418,9 @@ fn open_page(app: &App, page: Page) {
     }
 }
 
-/// Opens a web address in the default browser. Only the settings backend calls this, with an
-/// address from a fixed list (`ipc::LINKS` in the core), and only `https` addresses are opened.
+/// Opens a web address in the default browser. The settings backend calls this with an address
+/// from a fixed list (`ipc::LINKS` in the core), and the menu with the feedback form's address
+/// from the locale data. Only `https` addresses are opened.
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") {
         return Err("Only https addresses can be opened.".to_owned());

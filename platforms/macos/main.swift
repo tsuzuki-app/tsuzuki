@@ -549,6 +549,9 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let guideItem = NSMenuItem(title: texts.welcome, action: #selector(showGuide), keyEquivalent: "")
         guideItem.target = self
         menu.addItem(guideItem)
+        let reportItem = NSMenuItem(title: texts.reportProblem, action: #selector(reportProblem), keyEquivalent: "")
+        reportItem.target = self
+        menu.addItem(reportItem)
         // Support can ask users to open the menu with Option held.
         let probeItem = NSMenuItem(title: diagnosticText("diagnoseInputMenu"), action: #selector(probe), keyEquivalent: "")
         probeItem.target = self
@@ -556,6 +559,14 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(probeItem)
         self.probeItem = probeItem
         menu.addItem(.separator())
+        // A line of text, not a command: it only tells the user which version is running.
+        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            let versionItem = NSMenuItem(
+                title: texts.version.replacingOccurrences(of: "{version}", with: version),
+                action: nil, keyEquivalent: "")
+            versionItem.isEnabled = false
+            menu.addItem(versionItem)
+        }
         menu.delegate = self
         menu.addItem(NSMenuItem(title: texts.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         status.menu = menu
@@ -623,6 +634,14 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var guide: GuideWindow?
 
     /// Opens the first-run guide, or brings it to the front.
+    /// Opens the feedback form for the menu's language in the default browser.
+    @objc private func reportProblem() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        guard let url = URL(string: feedbackUrl(language: language, version: version)),
+              url.scheme == "https" else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     @objc private func showGuide() {
         if let guide { return guide.show() }
         guard let engine else { return }

@@ -141,12 +141,21 @@ pub struct MenuTexts {
     pub resume: String,
     pub quit: String,
     pub welcome: String,
+    /// The menu line that shows the app's version; `{version}` stands for the number.
+    pub version: String,
+    pub report_problem: String,
 }
 
 /// Whether a page address is on a finance, account or government site, where completion stays off.
 #[uniffi::export]
 pub fn is_sensitive_site(address: String) -> bool {
     core::sites::is_sensitive_site(&address)
+}
+
+/// The address of the feedback form for a language, with the app's version filled in.
+#[uniffi::export]
+pub fn feedback_url(language: String, version: String) -> String {
+    core::Language::from_tag(&language).feedback_url(&version)
 }
 
 #[uniffi::export]
@@ -157,6 +166,8 @@ pub fn menu_texts(language: String) -> MenuTexts {
         resume: language.text("resume").to_owned(),
         quit: language.text("quit").to_owned(),
         welcome: language.text("welcome").to_owned(),
+        version: language.text("version").to_owned(),
+        report_problem: language.text("reportProblem").to_owned(),
     }
 }
 
