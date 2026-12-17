@@ -50,6 +50,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+# The menu shows this number. It is the version the release workflow checks the tag against.
+version="$(/usr/bin/sed -n 's/^version = "\(.*\)"$/\1/p' "$source_dir/../windows/Cargo.toml" | /usr/bin/head -n 1)"
+[ -n "$version" ] || { echo "Could not read the version from platforms/windows/Cargo.toml." >&2; exit 1; }
+/usr/bin/plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 # アイコン(点3つ)。scripts/make-art.swiftが描く。
 art="$(mktemp -d)"
 trap 'rm -rf "$art"' EXIT

@@ -11,6 +11,9 @@ pub struct Strings {
     /// The title of the first-run guide window.
     pub welcome: String,
     pub quit: String,
+    /// The menu line that shows the app's version; `{version}` stands for the number.
+    pub version: String,
+    pub report_problem: String,
     pub rate_limited: String,
     pub credits_exhausted: String,
     pub sign_in_required: String,
@@ -41,6 +44,8 @@ impl Strings {
             resume: text("resume"),
             welcome: text("welcome"),
             quit: text("quit"),
+            version: text("version"),
+            report_problem: text("reportProblem"),
             rate_limited: text("rateLimited"),
             credits_exhausted: text("creditsExhausted"),
             sign_in_required: text("signInRequired"),
@@ -68,6 +73,8 @@ mod tests {
                 &strings.resume,
                 &strings.welcome,
                 &strings.quit,
+                &strings.version,
+                &strings.report_problem,
                 &strings.rate_limited,
                 &strings.credits_exhausted,
                 &strings.sign_in_required,
