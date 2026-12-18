@@ -78,6 +78,30 @@ pub enum SendError {
 }
 
 impl SendError {
+    /// Whether the service refused the request because it does not take the JSON schema of the
+    /// answer (for this model, or at all). The same request without it may work.
+    pub(crate) fn rejects_response_schema(&self) -> bool {
+        let Self::Status {
+            code: 400 | 404 | 415 | 422,
+            message: Some(message),
+        } = self
+        else {
+            return false;
+        };
+        let message = message.to_ascii_lowercase();
+        [
+            "response_format",
+            "output_config",
+            "schema",
+            "structured output",
+            "text.format",
+            "output_format",
+            "response format",
+        ]
+        .iter()
+        .any(|term| message.contains(term))
+    }
+
     pub(crate) fn rejects_image_input(&self) -> bool {
         let (code, message) = match self {
             Self::Status {
@@ -724,6 +748,11 @@ fn sensitive_header_value(value: &str) -> Result<reqwest::header::HeaderValue, S
 /// The provider's error message, if the body has the usual `{"error": {"message": ...}}` shape.
 fn error_message(body: &[u8]) -> Option<String> {
     let value = serde_json::from_slice::<Value>(body).ok()?;
+    // Google wraps the error in an array.
+    let value = value
+        .as_array()
+        .and_then(|list| list.first())
+        .unwrap_or(&value);
     let message = value.get("error")?.get("message")?.as_str()?;
     Some(message.chars().take(200).collect())
 }
@@ -1136,5 +1165,55 @@ mod tests {
             Some("bad key")
         );
         assert_eq!(error_message(b"<html>"), None);
+        // Google's error body is a list.
+        assert_eq!(
+            error_message(
+                br#"[{"error":{"code":400,"message":"unrecognized type 'x' at top-level"}}]"#
+            )
+            .as_deref(),
+            Some("unrecognized type 'x' at top-level")
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_refusal_that_names_the_schema_is_read_as_one() {
+    let status = |code, message: &str| SendError::Status {
+        code,
+        message: Some(message.into()),
+    };
+    for error in [
+        status(400, "Unsupported parameter: 'response_format'."),
+        status(
+            400,
+            "output_config.format: json_schema is not supported by this model",
+        ),
+        status(
+            400,
+            "Invalid JSON payload received. Unknown name \"responseSchema\"",
+        ),
+        status(422, "Structured outputs are not available for this model"),
+        status(400, "Invalid schema for response_format 'completion'"),
+        status(
+            400,
+            "output_config.format.schema: Invalid JSON Schema in output format: 'x' is not valid",
+        ),
+    ] {
+        assert!(error.rejects_response_schema(), "{error:?}");
+    }
+    for error in [
+        status(400, "Your credit balance is too low"),
+        status(400, "This model does not support image input"),
+        status(401, "response_format needs a valid key"),
+        status(429, "Rate limit reached"),
+        status(500, "response_format internal error"),
+        SendError::Status {
+            code: 400,
+            message: None,
+        },
+        SendError::TimedOut,
+    ] {
+        assert!(!error.rejects_response_schema(), "{error:?}");
     }
 }

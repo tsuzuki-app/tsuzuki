@@ -1,5 +1,6 @@
 use crate::provider::Provider;
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// The response text, if the model finished normally or stopped at its output token limit (the
 /// text up to the limit is kept), and whether it hit that limit.
@@ -209,11 +210,190 @@ pub(crate) fn interruption(provider: Provider, response: &Value) -> Option<Inter
     }
 }
 
+/// Removes closing tags such as `</div>` or `</reasoning_effort>` that close nothing. A model
+/// sometimes ends a suggestion with one, or with a control tag it saw in training. A closing tag is
+/// kept only when an opening tag of the same name comes before it, in the text before the cursor
+/// or earlier in the candidate, so a user who is really writing HTML or XML is not affected.
+/// Opening tags are never touched.
+fn remove_unmatched_closing_tags(candidate: &str, context: &str) -> String {
+    if !candidate.contains("</") {
+        return candidate.trim().to_owned();
+    }
+    let mut open: HashMap<String, usize> = HashMap::new();
+    for tag in tags(context) {
+        match tag.kind {
+            TagKind::Open => *open.entry(tag.name).or_default() += 1,
+            TagKind::Close => {
+                if let Some(depth) = open.get_mut(&tag.name) {
+                    *depth = depth.saturating_sub(1);
+                }
+            }
+        }
+    }
+    let mut result = String::with_capacity(candidate.len());
+    let mut copied = 0;
+    for tag in tags(candidate) {
+        match tag.kind {
+            TagKind::Open => *open.entry(tag.name).or_default() += 1,
+            TagKind::Close => match open.get_mut(&tag.name) {
+                Some(depth) if *depth > 0 => *depth -= 1,
+                _ => {
+                    log::info!("removed an unmatched closing tag from the response");
+                    result.push_str(&candidate[copied..tag.start]);
+                    copied = tag.end;
+                    // Do not leave two spaces where the tag stood between them.
+                    if result.ends_with(char::is_whitespace)
+                        && candidate[copied..].starts_with(char::is_whitespace)
+                    {
+                        copied += candidate[copied..].chars().next().map_or(0, char::len_utf8);
+                    }
+                }
+            },
+        }
+    }
+    result.push_str(&candidate[copied..]);
+    result.trim().to_owned()
+}
+
+#[derive(PartialEq)]
+enum TagKind {
+    Open,
+    Close,
+}
+
+struct Tag {
+    kind: TagKind,
+    /// Lower case, so `</DIV>` closes `<div>`.
+    name: String,
+    start: usize,
+    end: usize,
+}
+
+/// The opening and closing tags in `text`. Self-closing tags such as `<br/>` close themselves and
+/// are left out. A tag name is a letter followed by letters, digits, `_`, `-`, `:` or `.`.
+fn tags(text: &str) -> Vec<Tag> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut index = 0;
+    while let Some(offset) = text[index..].find('<') {
+        let start = index + offset;
+        index = start + 1;
+        let closing = bytes.get(start + 1) == Some(&b'/');
+        let name_start = start + 1 + usize::from(closing);
+        if !bytes.get(name_start).is_some_and(u8::is_ascii_alphabetic) {
+            continue;
+        }
+        let name_end = name_start
+            + bytes[name_start..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || b"_-:.".contains(byte))
+                .count();
+        let name = text[name_start..name_end].to_ascii_lowercase();
+        if closing {
+            let after = name_end
+                + bytes[name_end..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_whitespace())
+                    .count();
+            if bytes.get(after) == Some(&b'>') {
+                found.push(Tag {
+                    kind: TagKind::Close,
+                    name,
+                    start,
+                    end: after + 1,
+                });
+                index = after + 1;
+            }
+        } else if let Some(close) = text[name_end..].find('>') {
+            let end = name_end + close + 1;
+            // An opening tag must continue as attributes, not as other text such as "a <b and c>".
+            let continues = bytes
+                .get(name_end)
+                .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>' || *byte == b'/');
+            if continues && !text[..end - 1].ends_with('/') {
+                found.push(Tag {
+                    kind: TagKind::Open,
+                    name,
+                    start,
+                    end,
+                });
+            }
+            if continues {
+                index = end;
+            }
+        }
+    }
+    found
+}
+
+/// The `text` of a response of the form `{"text": "..."}`, which the prompt asks for so that a
+/// leading space survives. `None` for any other response, which is then read as plain text, so a
+/// model that answers without JSON still works. A response cut off inside the string, for example
+/// at the output limit, gives the part that arrived rather than the JSON around it.
+fn json_text(content: &str) -> Option<String> {
+    let mut body = content.trim();
+    if let Some(fenced) = body.strip_prefix("```") {
+        // A code fence, with or without a language name: ```json {"text": "..."} ```
+        let fenced = fenced.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        body = fenced.trim().trim_end_matches("```").trim();
+    }
+    if !body.starts_with('{') {
+        return None;
+    }
+    if let Some(Ok(Value::Object(object))) = serde_json::Deserializer::from_str(body)
+        .into_iter::<Value>()
+        .next()
+    {
+        return object.get("text")?.as_str().map(str::to_owned);
+    }
+    // Cut off before the string starts: there is nothing to insert, and the JSON is not text.
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.len() >= 2 && "{\"text\":\"".starts_with(&compact) {
+        return Some(String::new());
+    }
+    // Not complete JSON: read the string after `"text":` as far as it goes.
+    let rest = body
+        .strip_prefix('{')?
+        .trim_start()
+        .strip_prefix("\"text\"")?;
+    let mut chars = rest
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?
+        .chars();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n') => text.push('\n'),
+                Some('t') => text.push('\t'),
+                Some('r') => text.push('\r'),
+                Some('b' | 'f') => {}
+                Some('u') => {
+                    let code: String = chars.by_ref().take(4).collect();
+                    match u32::from_str_radix(&code, 16).ok().and_then(char::from_u32) {
+                        Some(c) if code.len() == 4 => text.push(c),
+                        _ => break,
+                    }
+                }
+                Some(other) => text.push(other),
+                None => break,
+            },
+            c => text.push(c),
+        }
+    }
+    Some(text)
+}
+
 /// The first usable line of the response. Its length is left to the model and the prompt.
 pub(crate) fn get_candidate(content: &str, context: &str) -> Option<String> {
+    let decoded = json_text(content);
+    let content = decoded.as_deref().unwrap_or(content);
     for line in content.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let mut suffix = line.trim().to_owned();
+        let mut suffix = remove_unmatched_closing_tags(line.trim(), context);
         if suffix.is_empty() || suffix.chars().any(char::is_control) {
             continue;
         }
@@ -441,6 +621,172 @@ mod tests {
         assert_eq!(
             get_candidate("\n続きはこちら\n次の行", "x"),
             Some("続きはこちら".into())
+        );
+    }
+
+    #[test]
+    fn a_closing_tag_that_closes_nothing_is_removed() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        assert_eq!(
+            of("update the agenda.</div>", "so I'll "),
+            Some("update the agenda.".into())
+        );
+        assert_eq!(
+            of("is possible, so</reasoning_effort>", "It "),
+            Some("is possible, so".into())
+        );
+        assert_eq!(
+            of("one </thinking> two", "x "),
+            Some("one two".into()),
+            "no double space is left"
+        );
+        // A response that is only such a tag has nothing to insert; the next line is used.
+        assert_eq!(of("</div>", "x"), None);
+        assert_eq!(of("</div>\nnext", "x"), Some("next".into()));
+        // An unfinished tag, a comparison and other text are not tags.
+        assert_eq!(of("a </ b> c", "x"), Some("a </ b> c".into()));
+        assert_eq!(of("if a<b and c>d", "x"), Some("if a<b and c>d".into()));
+    }
+
+    #[test]
+    fn a_closing_tag_with_an_opening_tag_is_kept() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        // The opening tag is before the cursor.
+        assert_eq!(
+            of("text</div>", "<div class=\"a\">"),
+            Some("text</div>".into())
+        );
+        assert_eq!(of("</p>", "<p>Hello"), Some("</p>".into()));
+        assert_eq!(of("</DIV>", "<div>"), Some("</DIV>".into()));
+        // The opening tag is in the candidate itself.
+        assert_eq!(of("<b>bold</b>", "Say "), Some("<b>bold</b>".into()));
+        // Each opening tag closes once: the second closing tag closes nothing.
+        assert_eq!(of("</div></div>", "<div>"), Some("</div>".into()));
+        // A tag already closed before the cursor does not stay open, and a self-closing tag
+        // never opens.
+        assert_eq!(of("x</div>", "<div></div>"), Some("x".into()));
+        assert_eq!(of("x</br>", "a<br/>"), Some("x".into()));
+        // Nested tags.
+        assert_eq!(of("</li></ul>", "<ul><li>one"), Some("</li></ul>".into()));
+    }
+
+    #[test]
+    fn the_leading_space_follows_the_text_before_the_cursor() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        // After a word, the model's leading space is kept.
+        assert_eq!(
+            of(" on the way.", "It's already"),
+            Some(" on the way.".into())
+        );
+        // In the middle of a word it is not added, and a stray one is dropped only if the
+        // cursor follows a space.
+        assert_eq!(
+            of("ady on the way.", "It's alre"),
+            Some("ady on the way.".into())
+        );
+        // After a space, a leading space from the model is not doubled.
+        assert_eq!(
+            of(" update the agenda.", "so I'll "),
+            Some("update the agenda.".into())
+        );
+        assert_eq!(
+            of("update the agenda.", "so I'll "),
+            Some("update the agenda.".into())
+        );
+        // After a line break, too.
+        assert_eq!(of(" next", "line\n"), Some("next".into()));
+    }
+
+    #[test]
+    fn a_json_response_gives_its_text_with_the_leading_space() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        assert_eq!(
+            of(r#"{"text": " on the way."}"#, "It's already"),
+            Some(" on the way.".into())
+        );
+        assert_eq!(
+            of(r#"{"text": "ady on the way."}"#, "It's alre"),
+            Some("ady on the way.".into())
+        );
+        // After a space the model's space is not doubled.
+        assert_eq!(
+            of(r#"{"text": " on the way."}"#, "It's already "),
+            Some("on the way.".into())
+        );
+        assert_eq!(
+            of("  {\"text\":\"10時から\"}\n", "明日の打ち合わせは"),
+            Some("10時から".into())
+        );
+        // A code fence around the object, with or without a language name.
+        assert_eq!(
+            of("```json\n{\"text\": \" a\"}\n```", "x"),
+            Some(" a".into())
+        );
+        assert_eq!(of("```\n{\"text\": \" a\"}\n```", "x"), Some(" a".into()));
+        // Escapes, braces and quotes inside the text.
+        assert_eq!(
+            of(r#"{"text": " if (a) { \"b\" }\\n\u00e9"}"#, "x"),
+            Some(" if (a) { \"b\" }\\n\u{e9}".into())
+        );
+        // Only the first line of the text is used, as for plain text.
+        assert_eq!(of(r#"{"text": "one\ntwo"}"#, "x"), Some("one".into()));
+        // Text after the object and other keys are ignored.
+        assert_eq!(
+            of(r#"{"note": 1, "text": " a"} trailing"#, "x"),
+            Some(" a".into())
+        );
+        // Nothing to insert.
+        assert_eq!(of(r#"{"text": ""}"#, "x"), None);
+        assert_eq!(of(r#"{"text": "   "}"#, "x"), None);
+    }
+
+    #[test]
+    fn a_json_response_cut_off_inside_the_text_gives_the_part_that_arrived() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        assert_eq!(
+            of(r#"{"text": " past six, so I should"#, "It's already"),
+            Some(" past six, so I should".into())
+        );
+        assert_eq!(
+            of("{\"text\": \"a \\", "x"),
+            Some("a".into()),
+            "a lone backslash at the end is dropped"
+        );
+        assert_eq!(of(r#"{"text": "caf\u00"#, "x"), Some("caf".into()));
+        // Cut before the text starts: nothing to insert, and no JSON is typed.
+        assert_eq!(of(r#"{"text": "#, "x"), None);
+        assert_eq!(of(r#"{"te"#, "x"), None);
+        assert_eq!(of(r#"{"text""#, "x"), None);
+        assert_eq!(of("{", "x"), Some("{".into()));
+    }
+
+    #[test]
+    fn a_response_that_is_not_such_json_is_plain_text() {
+        let of = |content: &str, context: &str| get_candidate(content, context);
+        assert_eq!(
+            of("on the way.", "It's already"),
+            Some("on the way.".into())
+        );
+        assert_eq!(
+            of(" on the way.", "It's already"),
+            Some(" on the way.".into())
+        );
+        // Code the user is writing is not unwrapped.
+        assert_eq!(of("{ return x; }", "fn f() "), Some("{ return x; }".into()));
+        assert_eq!(of(r#"{"a": 1}"#, "x = "), Some(r#"{"a": 1}"#.into()));
+        assert_eq!(of(r#"{"text": 5}"#, "x = "), Some(r#"{"text": 5}"#.into()));
+        assert_eq!(of("[\"text\"]", "x = "), Some("[\"text\"]".into()));
+    }
+
+    #[test]
+    fn a_stray_closing_tag_is_removed_from_the_json_text_too() {
+        assert_eq!(
+            get_candidate(r#"{"text": " so I'll go.</div>"}"#, "Well"),
+            Some(" so I'll go.".into())
+        );
+        assert_eq!(
+            get_candidate(r#"{"text": "x</reasoning_effort>"}"#, "a "),
+            Some("x".into())
         );
     }
 }

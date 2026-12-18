@@ -312,6 +312,85 @@ async fn the_connection_check_uses_the_saved_key_and_names_a_missing_one() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_service_that_refuses_the_response_schema_is_asked_again_without_it() {
+    const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
+    let host = FakeHost::with_text("Hello");
+    host.secrets
+        .lock()
+        .unwrap()
+        .insert(CLAUDE.into(), "sk-ant-saved".into());
+    let transport = FakeTransport::answering(" blue");
+    transport.queue.lock().unwrap().push(Err(SendError::Status {
+        code: 400,
+        message: Some(
+            "output_config.format: this model does not support structured outputs".into(),
+        ),
+    }));
+    let (engine, _directory) = start(ConfigFile::default(), host.clone(), transport.clone());
+    let check = || {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        engine.verify_connection(
+            SettingsPatch {
+                provider: Some(Provider::Anthropic),
+                base_url: Some("https://api.anthropic.com/v1".into()),
+                model: Some("claude-sonnet-5-5".into()),
+                ..SettingsPatch::default()
+            },
+            None,
+            move |result| {
+                let _ = sender.send(result);
+            },
+        );
+        receiver
+    };
+    assert_eq!(check().await.unwrap(), Ok(Provider::Anthropic));
+    let sent = transport.sent();
+    // Refused, then the same request without the schema, then the check with a picture.
+    assert_eq!(sent.len(), 3);
+    assert!(sent[0].body.contains("output_config"));
+    assert!(!sent[1].body.contains("output_config"));
+    assert!(!sent[2].body.contains("output_config"));
+    assert!(sent[1].body.len() < sent[0].body.len());
+
+    // The refusal is remembered: the next check does not send the schema at all.
+    assert_eq!(check().await.unwrap(), Ok(Provider::Anthropic));
+    let sent = transport.sent();
+    assert_eq!(sent.len(), 5);
+    assert!(sent[3..].iter().all(|r| !r.body.contains("output_config")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unrelated_error_is_not_retried_without_the_response_schema() {
+    const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
+    let host = FakeHost::with_text("Hello");
+    host.secrets
+        .lock()
+        .unwrap()
+        .insert(CLAUDE.into(), "sk-ant-saved".into());
+    let transport = FakeTransport::answering(" blue");
+    transport.queue.lock().unwrap().push(Err(SendError::Status {
+        code: 400,
+        message: Some("Your credit balance is too low".into()),
+    }));
+    let (engine, _directory) = start(ConfigFile::default(), host.clone(), transport.clone());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    engine.verify_connection(
+        SettingsPatch {
+            provider: Some(Provider::Anthropic),
+            base_url: Some("https://api.anthropic.com/v1".into()),
+            model: Some("claude-sonnet-5-5".into()),
+            ..SettingsPatch::default()
+        },
+        None,
+        move |result| {
+            let _ = sender.send(result);
+        },
+    );
+    assert!(receiver.await.unwrap().is_err());
+    assert_eq!(transport.sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn prediction_starts_after_the_idle_delay() {
     let host = FakeHost::with_text("Hello");
     let transport = FakeTransport::answering(" world");

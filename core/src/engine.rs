@@ -14,12 +14,15 @@ use crate::http::{
 };
 use crate::image_support::ImageSupport;
 use crate::imaging::{protect_window_image, ImageProtection};
-use crate::provider::{api_endpoint, models_endpoint, Provider, CLAUDE_MODELS_ENDPOINT};
+use crate::provider::{
+    api_endpoint, models_endpoint, without_response_schema, Provider, CLAUDE_MODELS_ENDPOINT,
+};
 use crate::request::{build_prediction, get_memory, without_window_image};
 use crate::settings::{AppPaths, ConfigFile, Settings};
 use crate::text::inline_space;
 use base64::Engine as _;
 use serde_json::json;
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -111,6 +114,9 @@ struct State {
     /// Which models take the window image: what the connection check found, and what a model
     /// that was never checked showed by rejecting one in this run.
     image_support: ImageSupport,
+    /// Services and models that refused the answer's JSON schema in this run; they are not sent
+    /// it again.
+    schema_refused: HashSet<(Provider, String, String)>,
     memory: Option<String>,
     /// MEMORY.md held sensitive text; the first prediction tells the user, as the shell did.
     memory_notice: bool,
@@ -221,6 +227,7 @@ impl Engine {
             state: Mutex::new(State {
                 settings,
                 image_support,
+                schema_refused: HashSet::new(),
                 memory,
                 memory_notice,
                 generation: 0,
@@ -825,7 +832,39 @@ impl Engine {
 
     /// Sends the request. With a ChatGPT sign-in, the access token is fetched first (renewed
     /// when it is old), and a token that the API refuses is replaced once before giving up.
+    ///
+    /// The request asks the service for the JSON schema of the answer where the service takes
+    /// one. A service that refuses it is asked once more without it, and not asked again with
+    /// it during this run, so that the answer is read from the prompt's own JSON request.
     async fn send(&self, request: &mut PredictionRequest) -> Result<PredictionOutcome, SendError> {
+        let key = schema_key(request);
+        if self.lock().schema_refused.contains(&key) {
+            if let Some(body) = without_response_schema(request.provider, &request.body) {
+                request.body = body;
+            }
+        }
+        match self.send_once(request).await {
+            Err(error) if error.rejects_response_schema() => {
+                let Some(body) = without_response_schema(request.provider, &request.body) else {
+                    return Err(error);
+                };
+                log::info!("service refused the response schema; retrying without it");
+                request.body = body;
+                let result = self.send_once(request).await;
+                // Only an answer shows that the schema was the cause.
+                if result.is_ok() {
+                    self.lock().schema_refused.insert(key);
+                }
+                result
+            }
+            result => result,
+        }
+    }
+
+    async fn send_once(
+        &self,
+        request: &mut PredictionRequest,
+    ) -> Result<PredictionOutcome, SendError> {
         if request.provider != Provider::ChatGpt {
             return self.transport.send(request).await;
         }
@@ -1090,6 +1129,15 @@ fn limit_notice(error: &SendError) -> Option<Notice> {
         }
         _ => None,
     }
+}
+
+/// Which service and model a request goes to, for remembering what the service refused.
+fn schema_key(request: &PredictionRequest) -> (Provider, String, String) {
+    let model = serde_json::from_str::<serde_json::Value>(&request.body)
+        .ok()
+        .and_then(|body| body.get("model")?.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    (request.provider, request.endpoint.clone(), model)
 }
 
 fn settings_error(message: String) -> TsuzukiError {

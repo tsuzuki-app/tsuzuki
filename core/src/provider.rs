@@ -9,7 +9,7 @@ use url::Url;
 /// and Gemini's OpenAI-compatible endpoint) use `OpenAi` with a custom base URL. `ChatGpt` is
 /// OpenAI's Responses API with a token from "Sign in with ChatGPT" instead of an API key; its
 /// address is fixed, so that the token cannot be sent anywhere else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     OpenAi,
     Anthropic,
@@ -235,6 +235,99 @@ pub(crate) fn model_options(provider: Provider, endpoint: &Url, model: &str) -> 
     options
 }
 
+/// The hosts whose own API takes a JSON schema for the answer. Other servers, including local
+/// and OpenAI-compatible ones, differ in what they accept, so they are only asked in the prompt.
+fn takes_response_schema(provider: Provider, endpoint: &Url) -> bool {
+    let host = match provider {
+        Provider::OpenAi => {
+            // OpenAI's own API, and Google's OpenAI-compatible endpoint.
+            let host = &*MODEL_DEFAULTS;
+            return endpoint.scheme() == "https"
+                && endpoint.port().is_none()
+                && (endpoint.host_str() == host.openai.official_host.as_deref()
+                    || endpoint.host_str() == Some(GEMINI_HOST));
+        }
+        // The address of this provider is fixed, whatever the settings say.
+        Provider::ChatGpt => return true,
+        Provider::Anthropic => "api.anthropic.com",
+    };
+    endpoint.scheme() == "https" && endpoint.port().is_none() && endpoint.host_str() == Some(host)
+}
+
+const GEMINI_HOST: &str = "generativelanguage.googleapis.com";
+
+/// The answer is `{"text": "..."}`: one required string and nothing else.
+fn response_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"],
+        "additionalProperties": false
+    })
+}
+
+/// The request option that makes the service return exactly [`response_schema`], where the
+/// service takes one. Each API names it differently. The prompt asks for the same shape, so a
+/// service without this option still answers in it, and a reply that is not JSON is read as text.
+pub(crate) fn response_format(provider: Provider, endpoint: &Url) -> Option<Value> {
+    if !takes_response_schema(provider, endpoint) {
+        return None;
+    }
+    let schema = response_schema();
+    Some(match provider {
+        Provider::OpenAi => json!({
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "completion", "strict": true, "schema": schema }
+            }
+        }),
+        Provider::ChatGpt => json!({
+            "text": {
+                "format": { "type": "json_schema", "name": "completion", "strict": true, "schema": schema }
+            }
+        }),
+        Provider::Anthropic => json!({
+            "output_config": { "format": { "type": "json_schema", "schema": schema } }
+        }),
+    })
+}
+
+/// Removes the answer's JSON schema from a request body, for a service that refused it. None if
+/// the body has none (or is not JSON).
+pub(crate) fn without_response_schema(provider: Provider, body: &str) -> Option<String> {
+    let mut payload: Value = serde_json::from_str(body).ok()?;
+    let object = payload.as_object_mut()?;
+    let removed = match provider {
+        Provider::OpenAi => object.remove("response_format").is_some(),
+        Provider::ChatGpt => {
+            let removed = object
+                .get_mut("text")
+                .and_then(Value::as_object_mut)
+                .is_some_and(|text| text.remove("format").is_some());
+            if object.get("text").is_some_and(|text| text == &json!({})) {
+                object.remove("text");
+            }
+            removed
+        }
+        Provider::Anthropic => {
+            let removed = object
+                .get_mut("output_config")
+                .and_then(Value::as_object_mut)
+                .is_some_and(|config| config.remove("format").is_some());
+            if object
+                .get("output_config")
+                .is_some_and(|config| config == &json!({}))
+            {
+                object.remove("output_config");
+            }
+            removed
+        }
+    };
+    removed
+        .then(|| serde_json::to_string(&payload).ok())
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +478,105 @@ mod tests {
                 "{provider:?} {endpoint} {model}"
             );
         }
+    }
+
+    #[test]
+    fn only_services_that_take_a_schema_are_sent_one() {
+        let format =
+            |provider, endpoint: &str| response_format(provider, &Url::parse(endpoint).unwrap());
+        let schema = response_schema();
+        assert_eq!(
+            format(Provider::Anthropic, "https://api.anthropic.com/v1/messages"),
+            Some(json!({"output_config": {"format": {"type": "json_schema", "schema": schema}}}))
+        );
+        assert_eq!(
+            format(
+                Provider::OpenAi,
+                "https://api.openai.com/v1/chat/completions"
+            ),
+            Some(json!({"response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "completion", "strict": true, "schema": schema}
+            }}))
+        );
+        assert!(format(
+            Provider::OpenAi,
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        )
+        .is_some());
+        assert_eq!(
+            format(Provider::ChatGpt, "https://api.openai.com/v1/responses"),
+            Some(json!({"text": {"format": {
+                "type": "json_schema", "name": "completion", "strict": true, "schema": schema
+            }}}))
+        );
+        // Everything else, including a look-alike host and a proxy, only has the prompt.
+        for (provider, endpoint) in [
+            (
+                Provider::OpenAi,
+                "http://localhost:8000/v1/chat/completions",
+            ),
+            (
+                Provider::OpenAi,
+                "https://openrouter.ai/api/v1/chat/completions",
+            ),
+            (
+                Provider::OpenAi,
+                "https://api.openai.com.example.com/v1/chat/completions",
+            ),
+            (
+                Provider::OpenAi,
+                "https://api.openai.com:8443/v1/chat/completions",
+            ),
+            (
+                Provider::OpenAi,
+                "http://api.openai.com/v1/chat/completions",
+            ),
+            (
+                Provider::OpenAi,
+                "https://api.anthropic.com/v1/chat/completions",
+            ),
+            (Provider::Anthropic, "https://proxy.example.com/v1/messages"),
+            (Provider::Anthropic, "http://localhost:8000/v1/messages"),
+        ] {
+            assert_eq!(format(provider, endpoint), None, "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn the_response_schema_can_be_taken_out_of_a_request() {
+        for (provider, endpoint, extra) in [
+            (
+                Provider::Anthropic,
+                "https://api.anthropic.com/v1/messages",
+                json!({"max_tokens": 16000}),
+            ),
+            (
+                Provider::OpenAi,
+                "https://api.openai.com/v1/chat/completions",
+                json!({"store": false}),
+            ),
+            (
+                Provider::ChatGpt,
+                "https://api.openai.com/v1/responses",
+                json!({"store": false, "stream": true}),
+            ),
+        ] {
+            let plain = json!({"model": "m", "input": "x"});
+            let mut with = plain.clone();
+            merge_json(&mut with, &extra);
+            let without = with.clone();
+            merge_json(
+                &mut with,
+                &response_format(provider, &Url::parse(endpoint).unwrap()).unwrap(),
+            );
+            let stripped = without_response_schema(provider, &with.to_string()).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&stripped).unwrap(), without);
+            // Nothing is left to take out the second time.
+            assert_eq!(without_response_schema(provider, &stripped), None);
+            let _ = plain;
+        }
+        assert_eq!(without_response_schema(Provider::OpenAi, "not json"), None);
     }
 
     #[test]
