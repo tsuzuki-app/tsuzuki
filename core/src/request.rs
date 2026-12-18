@@ -1,6 +1,6 @@
 use crate::lang::Language;
 use crate::privacy::{is_sensitive, redact_text};
-use crate::provider::{model_options, Provider};
+use crate::provider::{model_options, response_format, Provider};
 use crate::text::{truncate_utf16, utf16_len};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -235,6 +235,9 @@ pub(crate) fn build_prediction(args: &Value) -> Result<Value, String> {
         }
     };
     merge_json(&mut payload, &model_options(provider, &url, model));
+    if let Some(format) = response_format(provider, &url) {
+        merge_json(&mut payload, &format);
+    }
 
     Ok(json!({
         "body": serde_json::to_string(&payload).map_err(|error| error.to_string())?,
