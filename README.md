@@ -8,9 +8,9 @@ Tsuzuki is an open-source text autocomplete app for Windows and macOS. It sugges
 
 ## What Tsuzuki sends
 
-To generate a suggestion, Tsuzuki sends text around the cursor and any relevant writing context from your optional `MEMORY.md` to the AI service you configure. When window capture is enabled and available, it may also send an image of the active window. This data goes directly to the configured service, not to Tsuzuki’s developers.
+To generate a suggestion, Tsuzuki sends text around the cursor and any relevant writing context from your optional `MEMORY.md` to the AI service you configure. It may also send an image of the active window if it can capture and process it. This data goes directly to the configured service, not to Tsuzuki’s developers.
 
-Tsuzuki checks for sensitive information on your device before sending. It can redact detected information or omit content, but the filter can miss things. You can choose not to send window images or pause suggestions when working with sensitive material.
+Tsuzuki checks for sensitive information on your device before sending. It can redact detected information or omit content, but the filter can miss things. You can pause suggestions when working with sensitive material.
 
 To inspect the implementation, start with the [data flow and privacy boundaries](docs/architecture.md) and the [core reference](core/README.md#sensitive-information-filtering). The completion logic is shared in [Rust](core/); [Windows](platforms/windows/) and [macOS](platforms/macos/) handle native text input and display.
 
