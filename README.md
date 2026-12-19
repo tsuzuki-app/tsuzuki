@@ -2,9 +2,11 @@
 
 **English** · [日本語](README.ja.md)
 
-Tsuzuki is an open-source text autocomplete app for Windows and macOS. It suggests what to write next at the cursor, in the app you’re already using. Press **Tab** to insert a suggestion or **Esc** to dismiss it.
+Tsuzuki is a free, open-source AI autocomplete app for Windows and macOS. When you pause while typing an email, message, or note, it suggests what to write next right at the cursor, in the app you’re already using. Press **Tab** to insert the suggestion or **Esc** to dismiss it.
 
-[**Website and demos**](https://tsuzuki-app.github.io/) · [GitHub Releases](https://github.com/tsuzuki-app/tsuzuki/releases)
+To try it, download the installer from GitHub Releases and connect an AI service during setup. Tsuzuki itself is free; AI usage costs depend on the service you choose.
+
+[**Website and demos**](https://tsuzuki-app.github.io/) · [**Download from GitHub Releases**](https://github.com/tsuzuki-app/tsuzuki/releases)
 
 ## What Tsuzuki sends
 

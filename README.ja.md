@@ -2,9 +2,11 @@
 
 [English](README.md) · **日本語**
 
-Tsuzukiは、書きかけの文章の続きをカーソルの位置に提案する、Windows・macOS向けのオープンソースアプリです。いつものアプリで文章を書きながら、**Tab**で候補を挿入し、**Esc**で閉じられます。
+Tsuzukiは、Windows・macOS向けの無料・オープンソースのAI文章補完アプリです。いつものアプリでメールやチャット、メモを書いていて入力を少し止めると、カーソルの位置に続きが表示されます。**Tab**で候補を挿入し、**Esc**で閉じられます。
 
-[**公式サイト・デモ**](https://tsuzuki-app.github.io/ja/) · [GitHub Releases](https://github.com/tsuzuki-app/tsuzuki/releases)
+試すには、GitHub Releasesからインストーラーを入手し、初回設定でAIサービスを接続してください。Tsuzuki本体は無料で、AIの利用料は選んだサービスによって異なります。
+
+[**公式サイト・デモ**](https://tsuzuki-app.github.io/ja/) · [**GitHub Releasesからダウンロード**](https://github.com/tsuzuki-app/tsuzuki/releases)
 
 ## Tsuzukiが送信する情報
 
