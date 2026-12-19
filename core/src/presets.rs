@@ -8,7 +8,7 @@ use crate::provider::Provider;
 
 /// The paid tier's recommendation comes first: on the free tier it fails the connection test, so
 /// the user notices, while the free tier's model on a paid key would quietly give weaker results.
-pub(crate) const GEMINI_DEFAULT_MODEL: &str = "gemini-4-neon";
+pub(crate) const GEMINI_DEFAULT_MODEL: &str = "gemini-helium";
 pub(crate) const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Like Gemini, the paid tier's recommendation comes first and the free router follows it.
 pub(crate) const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-6.2-sol";
@@ -62,6 +62,7 @@ const PRESETS: &[ServicePreset] = &[
         models: &[
             GEMINI_DEFAULT_MODEL,
             "gemini-flash-lite-latest",
+            "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
         ],
@@ -119,7 +120,7 @@ mod tests {
     use std::collections::HashSet;
     use url::Url;
 
-    /// Selected Gemini models use low thinking; other models keep the service default.
+    /// Selected Gemini models lower their thinking; other models keep the service default.
     #[test]
     fn only_selected_gemini_models_lower_thinking() {
         for preset in service_presets() {
@@ -127,6 +128,10 @@ mod tests {
             let endpoint = Url::parse(&endpoint).unwrap();
             for model in preset.models {
                 let options = crate::provider::model_options(preset.provider, &endpoint, model);
+                if preset.id == "gemini" && *model == "gemini-helium" {
+                    assert_eq!(options["reasoning_effort"], "minimal", "{model}");
+                    continue;
+                }
                 if preset.id == "gemini"
                     && ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"].contains(model)
                 {
@@ -183,8 +188,9 @@ mod tests {
         assert_eq!(
             google.models,
             [
-                "gemini-4-neon",
+                "gemini-helium",
                 "gemini-flash-lite-latest",
+                "gemini-4-neon",
                 "gemini-4-hydrogen",
                 "gemini-4-carbon",
             ]

@@ -224,7 +224,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
             Duration::from_secs(5)
         )
         .as_deref(),
-        Some("\"gemini-4-neon\"")
+        Some("\"gemini-helium\"")
     );
     assert_eq!(
         run_script(
@@ -232,7 +232,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
             Duration::from_secs(5)
         )
         .as_deref(),
-        Some("\"gemini-4-neon,gemini-flash-lite-latest,gemini-4-hydrogen,gemini-4-carbon\"")
+        Some("\"gemini-helium,gemini-flash-lite-latest,gemini-4-neon,gemini-4-hydrogen,gemini-4-carbon\"")
     );
     assert!(wait_for(
         "Array.from(document.querySelectorAll('#model-pick [role=group]'), group => group.getAttribute('aria-label')).join()",
@@ -296,7 +296,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
             Duration::from_secs(5)
         )
         .as_deref(),
-        Some("\"gemini-4-neon\"")
+        Some("\"gemini-helium\"")
     );
     // The local LLM fills in its address and its first model.
     run_script(
@@ -655,7 +655,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
             Duration::from_secs(5)
         )
         .as_deref(),
-        Some("\"gemini-4-neon\""),
+        Some("\"gemini-helium\""),
     );
     // A successful catalog groups the available recommendations and keeps the saved model.
     run_script(
@@ -666,7 +666,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
                 const { id, cmd } = JSON.parse(body);
                 if (cmd === "list_models") {
                     return window.tsuzukiReply({ id, ok: true, value: { models: [
-                        "gemini-3.8-flash", "gemini-4-neon", "gemini-flash-lite-latest", "gemini-3.6-flash",
+                        "gemini-3.8-flash", "gemini-helium", "gemini-flash-lite-latest", "gemini-3.6-flash",
                     ] } });
                 }
                 return post(body);
@@ -682,7 +682,7 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
             [...document.querySelectorAll("#model-pick [role=group]")].map(group =>
                 group.getAttribute("aria-label") + ":" +
                 [...group.querySelectorAll("[role=option]")].map(item => item.dataset.value).join()
-            ).join("|") === "有料枠のおすすめ:gemini-4-neon|無料枠のおすすめ:gemini-flash-lite-latest|すべてのモデル:gemini-3.8-flash,gemini-3.6-flash"
+            ).join("|") === "有料枠のおすすめ:gemini-helium|無料枠のおすすめ:gemini-flash-lite-latest|すべてのモデル:gemini-3.8-flash,gemini-3.6-flash"
         )"##,
         "\"true\"",
         Duration::from_secs(5),
@@ -692,13 +692,13 @@ fn the_guide_walks_through_its_steps_and_remembers_that_it_is_done() {
         run_script(
             r#"(() => {
                 document.getElementById("model-toggle").click();
-                document.querySelector('#model-pick [data-value="gemini-4-neon"]').click();
+                document.querySelector('#model-pick [data-value="gemini-helium"]').click();
                 return document.getElementById("model").value;
             })()"#,
             Duration::from_secs(5),
         )
         .as_deref(),
-        Some("\"gemini-4-neon\""),
+        Some("\"gemini-helium\""),
     );
     close();
 }

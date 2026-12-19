@@ -23,6 +23,12 @@ https_host = "generativelanguage.googleapis.com"
 family = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]
 options = { reasoning_effort = "low" }
 
+# Helium, the recommended paid model, takes the lowest reasoning effort.
+[[openai_compatible.rules]]
+https_host = "generativelanguage.googleapis.com"
+family = ["gemini-helium"]
+options = { reasoning_effort = "minimal" }
+
 # The official endpoint: HTTPS to this host on the default port.
 [openai]
 official_host = "api.openai.com"
