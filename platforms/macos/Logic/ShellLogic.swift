@@ -29,13 +29,14 @@ enum AXName {
 let minimumSingleLineWidth: CGFloat = 200
 
 /// Apps whose input is outside the scope of completion: terminals, IDEs and code editors (which
-/// complete code themselves), system permission settings, password managers (which show
-/// credentials in ordinary fields), and remote desktops and virtual machines (whose windows show
-/// another computer).
+/// complete code themselves), system utilities, password managers (which show credentials in
+/// ordinary fields), and remote desktops and virtual machines (whose windows show another computer).
 let excludedApps: Set<String> = Set([
     "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
     "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty",
-    "co.zeit.hyper", "org.tsuzuki.lab", "com.apple.systempreferences",
+    "co.zeit.hyper", "org.tsuzuki.lab",
+    // macOS file management, global search, and settings are not writing surfaces.
+    "com.apple.finder", "com.apple.Spotlight", "com.apple.systempreferences",
     // IDEs and code editors: Xcode, VS Code, Cursor, Windsurf, Zed, JetBrains IDEs, Android Studio
     // and Sublime Text.
     "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
