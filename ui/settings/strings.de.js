@@ -128,7 +128,7 @@
   accessGranted: "Erlaubt",
   accessMissing: "Noch nicht erlaubt",
   screenTitle: "Fensteraufnahme",
-  screenBody: "Tsuzuki erfasst ein Fensterbild als Kontext für seine Vorschläge. Es zeichnet keinen Ton auf. Aktivieren Sie Tsuzuki in den Systemeinstellungen unter „Bildschirm- & Systemaudioaufnahme“.",
+  screenBody: "Tsuzuki erfasst ein Fensterbild als Kontext für seine Vorschläge. Aktivieren Sie Tsuzuki in den Systemeinstellungen unter „Bildschirm- & Systemaudioaufnahme“. Nach dem Neustart von Tsuzuki fragt macOS Sie möglicherweise erneut um Erlaubnis.",
   screenGrant: "Erlauben",
   screenOpenSettings: "Systemeinstellungen öffnen",
   screenGranted: "Erlaubt",

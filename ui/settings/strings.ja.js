@@ -128,7 +128,7 @@
   accessGranted: "許可されています",
   accessMissing: "まだ許可されていません",
   screenTitle: "画像収録",
-  screenBody: "補完の文脈として利用するため、ウィンドウの画像を取得します。音声は録音しません。システム設定の「画面収録とシステムオーディオ録音」でTsuzukiをオンにしてください。",
+  screenBody: "補完の文脈として利用するため、ウィンドウの画像を取得します。システム設定の「画面収録とシステムオーディオ録音」でTsuzukiをオンにしてください。再起動後、macOSが追加の確認を表示することがあります。",
   screenGrant: "許可する",
   screenOpenSettings: "システム設定を開く",
   screenGranted: "許可されています",

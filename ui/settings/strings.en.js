@@ -128,7 +128,7 @@
   accessGranted: "Allowed",
   accessMissing: "Not allowed yet",
   screenTitle: "Window capture",
-  screenBody: "Tsuzuki captures a window image to give its suggestions context. It does not record audio. Turn on Tsuzuki under Screen & System Audio Recording in System Settings.",
+  screenBody: "Tsuzuki captures a window image to give its suggestions context. Turn on Tsuzuki under Screen & System Audio Recording in System Settings. After restarting Tsuzuki, macOS may ask you to confirm again.",
   screenGrant: "Allow",
   screenOpenSettings: "Open System Settings",
   screenGranted: "Allowed",

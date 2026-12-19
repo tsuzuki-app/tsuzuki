@@ -91,6 +91,39 @@ enum WindowCapture {
         return nil
     }
 
+    /// Exercise the same picker-free single-frame API as completion, restricted to the exact
+    /// guide window in this process. No OCR, encoding, storage, or request to an AI service.
+    static func discardGuideFrame(windowID: CGWindowID) {
+        guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else { return }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        Task.detached {
+            #if TSUZUKI_TRACE_SCREEN_PERMISSION
+            NSLog("Tsuzuki screen permission: guide looks up its own window")
+            #endif
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(
+                true, onScreenWindowsOnly: true),
+                  let window = content.windows.first(where: {
+                      $0.windowID == windowID && $0.owningApplication?.processID == pid
+                  }) else { return }
+            let configuration = SCStreamConfiguration()
+            configuration.width = 64
+            configuration.height = max(16, Int((64 * window.frame.height / max(1, window.frame.width)).rounded()))
+            configuration.showsCursor = false
+            configuration.capturesAudio = false
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            #if TSUZUKI_TRACE_SCREEN_PERMISSION
+            NSLog("Tsuzuki screen permission: guide calls SCScreenshotManager")
+            #endif
+            let captured = (try? await SCScreenshotManager.captureImage(
+                contentFilter: filter, configuration: configuration)) != nil
+            #if TSUZUKI_TRACE_SCREEN_PERMISSION
+            NSLog("Tsuzuki screen permission: guide frame captured=%@", String(captured))
+            #else
+            _ = captured
+            #endif
+        }
+    }
+
     /// One capture at a time: a capture that outlived its deadline (the system's first OCR on a
     /// Mac is slow) is not joined by another that would only slow it down.
     private static let busy = Busy()
