@@ -128,7 +128,7 @@
   accessGranted: "已允許",
   accessMissing: "尚未允許",
   screenTitle: "視窗影像擷取",
-  screenBody: "Tsuzuki 會擷取視窗影像，為文字補全建議提供上下文。這項功能不會錄製音訊。在系統設定的「螢幕與系統音訊錄製」中開啟 Tsuzuki。",
+  screenBody: "Tsuzuki 會擷取視窗影像，為文字補全建議提供上下文。在系統設定的「螢幕與系統音訊錄製」中開啟 Tsuzuki。重新開啟 Tsuzuki 後，macOS 可能會再次要求確認。",
   screenGrant: "允許",
   screenOpenSettings: "打開系統設定",
   screenGranted: "已允許",

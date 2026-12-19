@@ -128,7 +128,7 @@
   accessGranted: "Permitido",
   accessMissing: "Aún no permitido",
   screenTitle: "Captura de ventanas",
-  screenBody: "Tsuzuki captura una imagen de la ventana para dar contexto a las sugerencias. No graba audio. Activa Tsuzuki en «Grabación de pantalla y del audio del sistema», en Ajustes del Sistema.",
+  screenBody: "Tsuzuki captura una imagen de la ventana para dar contexto a las sugerencias. Activa Tsuzuki en «Grabación de pantalla y del audio del sistema», en Ajustes del Sistema. Al volver a abrir Tsuzuki, es posible que macOS te pida otra confirmación.",
   screenGrant: "Permitir",
   screenOpenSettings: "Abrir Ajustes del Sistema",
   screenGranted: "Permitido",

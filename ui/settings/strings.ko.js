@@ -128,7 +128,7 @@
   accessGranted: "허용됨",
   accessMissing: "아직 허용되지 않음",
   screenTitle: "창 이미지 캡처",
-  screenBody: "자동 완성에 필요한 문맥을 파악하기 위해 창의 이미지를 캡처합니다. 오디오는 녹음하지 않습니다. 시스템 설정의 ‘화면 및 시스템 오디오 녹음’에서 Tsuzuki를 켜세요.",
+  screenBody: "자동 완성에 필요한 문맥을 파악하기 위해 창의 이미지를 캡처합니다. 시스템 설정의 ‘화면 및 시스템 오디오 녹음’에서 Tsuzuki를 켜세요. Tsuzuki를 다시 실행하면 macOS에서 추가 확인을 요청할 수 있습니다.",
   screenGrant: "허용",
   screenOpenSettings: "시스템 설정 열기",
   screenGranted: "허용됨",

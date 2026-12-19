@@ -128,7 +128,7 @@
   accessGranted: "Autorisé",
   accessMissing: "Pas encore autorisé",
   screenTitle: "Capture de fenêtres",
-  screenBody: "Tsuzuki capture une image de la fenêtre pour contextualiser ses suggestions. Il n’enregistre pas le son. Activez Tsuzuki dans Réglages Système, sous « Enregistrement de l’écran et de l’audio du système ».",
+  screenBody: "Tsuzuki capture une image de la fenêtre pour contextualiser ses suggestions. Activez Tsuzuki dans Réglages Système, sous « Enregistrement de l’écran et de l’audio du système ». Après le redémarrage de Tsuzuki, macOS peut vous demander de confirmer à nouveau.",
   screenGrant: "Autoriser",
   screenOpenSettings: "Ouvrir Réglages Système",
   screenGranted: "Autorisé",

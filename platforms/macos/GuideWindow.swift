@@ -17,6 +17,8 @@ final class GuideWindow: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, W
     private let window: NSWindow
     private let webView: WKWebView
     private let accessibilitySettingsPane: String
+    private let firstRun: Bool
+    private var triedScreenCapture = false
     private var page: Page?
     private var schemeHandler: SchemeHandlerBox?
     private let onClosed: () -> Void
@@ -26,6 +28,7 @@ final class GuideWindow: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, W
     init(engine: Engine, language: String, onClosed: @escaping () -> Void, reopen: @escaping () -> Void) {
         self.onClosed = onClosed
         self.reopen = reopen
+        firstRun = !engine.welcomed()
         accessibilitySettingsPane = localeText(language: language, key: accessibilitySettingsPaneKey())
         let configuration = WKWebViewConfiguration()
         let controller = WKUserContentController()
@@ -111,6 +114,16 @@ final class GuideWindow: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, W
         }
     }
 
+    /// The permissions page polls after the user returns from System Settings (including a
+    /// relaunch). Exercise real capture once while the guide is still in front, without running
+    /// a completion. Never capture another app to warm up the permission.
+    private func tryScreenCapture() {
+        guard firstRun, !triedScreenCapture, page != nil, window.isKeyWindow, window.isVisible,
+              let id = UInt32(exactly: window.windowNumber), id != 0 else { return }
+        triedScreenCapture = true
+        WindowCapture.discardGuideFrame(windowID: id)
+    }
+
     // MARK: What only the shell can do
 
     func autostartEnabled() -> Bool {
@@ -163,8 +176,12 @@ final class GuideWindow: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, W
             _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
             return "null"
         case "screen_recording":
+            let granted = CGPreflightScreenCaptureAccess()
+            if granted {
+                DispatchQueue.main.async { [weak self] in self?.tryScreenCapture() }
+            }
             return json([
-                "granted": CGPreflightScreenCaptureAccess(),
+                "granted": granted,
                 "asked": ScreenCaptureAsked.value(),
             ])
         case "request_screen_recording":
