@@ -67,6 +67,10 @@ impl Shell for WindowsShell {
         crate::tray::report_chatgpt_verified();
     }
 
+    fn connection_verified(&self) {
+        crate::tray::report_connection_verified();
+    }
+
     fn needs_chatgpt_verification(&self) -> bool {
         crate::tray::needs_chatgpt_verification()
     }

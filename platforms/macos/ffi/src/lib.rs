@@ -719,6 +719,11 @@ impl Shell for PageShell {
         self.host.status_changed();
     }
 
+    fn connection_verified(&self) {
+        lock(&self.status).tracker.connection_verified();
+        self.host.status_changed();
+    }
+
     fn needs_chatgpt_verification(&self) -> bool {
         lock(&self.status).tracker.needs_chatgpt_verification()
     }

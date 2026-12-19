@@ -248,6 +248,12 @@ impl Tracker {
         }
     }
 
+    /// The user's connection check, with the settings they had just entered, got an answer from
+    /// the service. Whatever problem the icon showed came from the old settings, so it goes.
+    pub fn connection_verified(&mut self) {
+        self.succeeded();
+    }
+
     /// A notice from the core. Notices about sensitive text say nothing about the service.
     pub fn notice(&mut self, notice: &Notice) {
         match notice {
