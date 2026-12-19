@@ -130,6 +130,18 @@ final class FieldTargetTests: XCTestCase {
         }
     }
 
+    func testSystemUtilitiesAreSkippedWithoutAPrivacyHold() {
+        for app in ["com.apple.finder", "com.apple.Spotlight", "com.apple.systempreferences"] {
+            XCTAssertFalse(focusReadable(secureInput: false, bundleIdentifier: app), app)
+            XCTAssertNil(privacyHold(bundleIdentifier: app) { nil }, app)
+        }
+
+        for app in ["com.apple.TextEdit", "com.apple.Safari", "com.google.Chrome"] {
+            XCTAssertTrue(focusReadable(secureInput: false, bundleIdentifier: app), app)
+        }
+        XCTAssertTrue(target("AXComboBox", ancestors: ["AXWebArea"]))
+    }
+
     func testPrivateChromiumWindowsAreNotRead() {
         let chrome = "com.google.Chrome"
         for title in ["Example - Google Chrome (Incognito)", "Example - Google Chrome（シークレット モード）",

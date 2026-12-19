@@ -315,10 +315,21 @@ pub fn is_password_manager_exe(path: &str) -> bool {
     PASSWORD_MANAGER_EXES.contains(&exe_stem(path).as_str())
 }
 
-/// Whether an executable path or file name belongs to a terminal, an IDE or code editor, a remote
-/// desktop client, a virtual machine window or the credential prompt, as in [`EXCLUDED_APP_EXES`].
+/// Windows shell UI is for finding and opening things, not composing text. Older Windows
+/// versions use SearchApp or SearchUI in place of SearchHost.
+const WINDOWS_SHELL_EXES: &[&str] = &[
+    "explorer",
+    "startmenuexperiencehost",
+    "systemsettings",
+    "searchhost",
+    "searchapp",
+    "searchui",
+];
+
+/// Whether an executable path or file name belongs to an excluded app or Windows shell surface.
 pub fn is_excluded_app_exe(path: &str) -> bool {
-    EXCLUDED_APP_EXES.contains(&exe_stem(path).as_str())
+    let stem = exe_stem(path);
+    EXCLUDED_APP_EXES.contains(&stem.as_str()) || WINDOWS_SHELL_EXES.contains(&stem.as_str())
 }
 
 /// `QUNS_RUNNING_D3D_FULL_SCREEN`, the value of `SHQueryUserNotificationState` while an app runs
@@ -1266,6 +1277,33 @@ mod tests {
         ));
         assert!(is_excluded_app_exe("devenv.exe"));
         assert!(!is_excluded_app_exe("notepad++.exe"));
+    }
+
+    #[test]
+    fn windows_shell_executables_are_excluded() {
+        for exe in [
+            r"C:\Windows\Explorer.EXE",
+            r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe",
+            r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe",
+            r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe",
+            "SearchApp.exe",
+            "SearchUI.exe",
+        ] {
+            assert!(is_excluded_app_exe(exe), "{exe}");
+        }
+        for exe in [
+            "ApplicationFrameHost.exe",
+            "ShellExperienceHost.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "firefox.exe",
+            "Todo.exe",
+            "notepad.exe",
+            r"C:\Tools\SearchHost\SearchTool.exe",
+            "MyExplorer.exe",
+        ] {
+            assert!(!is_excluded_app_exe(exe), "{exe}");
+        }
     }
 
     #[test]
