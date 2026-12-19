@@ -255,6 +255,11 @@ pub fn report_chatgpt_verified() {
     report(Tracker::chatgpt_verified);
 }
 
+/// The connection check with new settings succeeded, so earlier problems no longer apply.
+pub fn report_connection_verified() {
+    report(Tracker::connection_verified);
+}
+
 /// A suggestion came, so the service works.
 pub fn report_success() {
     report(Tracker::succeeded);

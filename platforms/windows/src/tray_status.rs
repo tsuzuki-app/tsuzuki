@@ -196,6 +196,29 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_connection_check_clears_any_shown_problem() {
+        for notice in [
+            Notice::SignInRequired,
+            Notice::UsageLimitReached,
+            Notice::CreditsExhausted,
+            Notice::ApiKeyMissing,
+        ] {
+            let mut tracker = Tracker::new(false);
+            tracker.notice(&notice);
+            assert_eq!(tracker.status(), TrayStatus::Error);
+            tracker.connection_verified();
+            assert_eq!(tracker.status(), TrayStatus::Active);
+            assert_eq!(tracker.tooltip(&texts()), "Tsuzuki — on");
+        }
+        // Failures that had not yet turned the icon red start counting again.
+        let mut tracker = Tracker::new(false);
+        tracker.notice(&failed());
+        tracker.connection_verified();
+        tracker.notice(&failed());
+        assert_eq!(tracker.status(), TrayStatus::Active);
+    }
+
+    #[test]
     fn one_transient_failure_does_not_flip_the_icon() {
         let mut tracker = Tracker::new(false);
         tracker.notice(&Notice::RateLimited);

@@ -30,6 +30,9 @@ pub trait Shell: Send + Sync {
     fn settings_changed(&self) {}
     /// The ChatGPT sign-in was checked with a request.
     fn chatgpt_verified(&self) {}
+    /// The connection check with the settings from the first-run guide succeeded: the status
+    /// forgets problems found with the earlier settings.
+    fn connection_verified(&self) {}
     /// Whether the status still has to check the ChatGPT sign-in after a login.
     fn needs_chatgpt_verification(&self) -> bool {
         false
@@ -283,10 +286,11 @@ impl Backend for PageBackend {
     }
 
     fn verify_connection(&self, patch: SettingsPatch, key: Option<String>, done: Done) {
-        let engine = self.engine.clone();
         let shell = self.shell.clone();
         self.engine.verify_connection(patch, key, move |result| {
-            Self::report_verified_chatgpt(shell.as_ref(), &engine, &result);
+            if result.is_ok() {
+                shell.connection_verified();
+            }
             done(result.map(|_| Value::Null));
         });
     }
@@ -425,6 +429,7 @@ mod tests {
     #[derive(Default)]
     struct FakeShell {
         secrets: Mutex<HashMap<String, String>>,
+        verified: std::sync::atomic::AtomicUsize,
     }
 
     impl Shell for FakeShell {
@@ -454,25 +459,76 @@ mod tests {
         fn close_window(&self) -> Result<(), String> {
             Ok(())
         }
+        fn connection_verified(&self) {
+            self.verified
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 
     fn new_backend(language: Language) -> (PageBackend, tempfile::TempDir) {
+        let (backend, directory, _) = new_backend_with_shell(language);
+        (backend, directory)
+    }
+
+    fn new_backend_with_shell(
+        language: Language,
+    ) -> (PageBackend, tempfile::TempDir, Arc<FakeShell>) {
         let directory = tempfile::tempdir().unwrap();
         let paths = AppPaths {
             config_dir: directory.path().join("config"),
             data_dir: directory.path().join("data"),
         };
         let engine = Engine::new(paths.clone(), Arc::new(NoHost)).expect("an engine");
+        let shell = Arc::new(FakeShell::default());
         (
             PageBackend {
                 engine,
                 paths,
-                shell: Arc::new(FakeShell::default()),
+                shell: shell.clone(),
                 language,
                 login: Default::default(),
             },
             directory,
+            shell,
         )
+    }
+
+    /// The first-run guide checks the connection; only a check that gets an answer tells the
+    /// shell, which then clears the red icon left by the earlier settings.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_a_successful_connection_check_is_reported_to_the_shell() {
+        use mock_api::{MockApi, Reply, Scenario};
+        let good = MockApi::start(Scenario::text(" blue")).await.unwrap();
+        let bad = MockApi::start(Scenario {
+            reply: Reply::Error {
+                status: 401,
+                message: "bad key".into(),
+            },
+            ..Scenario::text("")
+        })
+        .await
+        .unwrap();
+        let (backend, _directory, shell) = new_backend_with_shell(Language::English);
+        let check = |base_url: String| {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            backend.verify_connection(
+                SettingsPatch {
+                    provider: Some(Provider::OpenAi),
+                    base_url: Some(base_url),
+                    model: Some("probe-model".into()),
+                    ..SettingsPatch::default()
+                },
+                None,
+                Box::new(move |result| {
+                    let _ = sender.send(result);
+                }),
+            );
+            receiver
+        };
+        assert!(check(bad.base_url.clone()).await.unwrap().is_err());
+        assert_eq!(shell.verified.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(check(good.base_url.clone()).await.unwrap().is_ok());
+        assert_eq!(shell.verified.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
