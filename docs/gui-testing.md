@@ -125,6 +125,8 @@ The rules and cases above apply. Setup, typing, and the log differ.
 3. A person signs in, enters API keys, and agrees to sending text to the provider.
 4. When you finish, quit the app, delete the log, and start it the usual way.
 
+**Before a direct-input test:** Focus the target field, verify that the Japanese IME is off (`A` or direct alphanumeric input), and record the mode. Recheck after switching tabs, apps, or fields. Run case 7 separately with the IME on to verify composition and commit.
+
 If an AI agent runs inside a packaged desktop app (the Claude desktop app, for example), a copy of Tsuzuki it starts directly may read a different `%APPDATA%`. Put the command above in a `.cmd` or `.vbs` file and start that through `explorer.exe`.
 
 ### Who types (Windows)
@@ -132,6 +134,7 @@ If an AI agent runs inside a packaged desktop app (the Claude desktop app, for e
 For Windows GUI tests, send character keys individually through automation and accept suggestions by sending tagged Tab to the test build. The regular build passes injected Tab and Esc through to the application. The test build accepts tagged Tab. Record dismissal checks as unverified when the automation cannot exercise them.
 
 - An agent should press one key at a time. Text pasted as a string may not request a suggestion.
+- If a suggestion appears but Tab does not insert it, check the IME mode and rerun in the same field with the IME off. An `accept finished` log entry is not a pass by itself: confirm that the editor contains the exact suggestion once and that the original text is intact.
 - Pointer moves made by an agent's tool may not remove a shown suggestion. A person should check the pointer part of case 5. An agent can check scrolling.
 
 ### Main log lines (Windows)
