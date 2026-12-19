@@ -219,7 +219,7 @@
 
     // Services with a paid and a free tier: the paid tier's recommendation comes first.
     const TIER_PICKS = {
-      gemini: { paid: "gemini-4-neon", free: "gemini-flash-lite-latest" },
+      gemini: { paid: "gemini-helium", free: "gemini-flash-lite-latest" },
       openrouter: { paid: "openai/gpt-6.2-sol", free: "openrouter/free" },
     };
 

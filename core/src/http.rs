@@ -691,11 +691,11 @@ fn google_choices_pin_the_default_and_sort_unique_ids_by_descending_natural_orde
         "gemini-3.2-flash",
         "gemini-5-flash-preview-2",
         "gemini-10-pro",
-        "gemini-4-neon",
+        "gemini-helium",
         "gemini-5-flash-preview-10",
         "gemini-3.10-flash",
         "gemini-10-pro",
-        "gemini-4-neon",
+        "gemini-helium",
     ];
     let models = gemini_model_choices(ids.map(str::to_owned).to_vec());
     assert_eq!(

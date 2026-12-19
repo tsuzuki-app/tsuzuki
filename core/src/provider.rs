@@ -380,10 +380,12 @@ mod tests {
         const OPENROUTER: &str = "https://openrouter.ai/api/v1/chat/completions";
         let compatible = json!({ "max_tokens": 16000 });
         let gemini = json!({ "max_tokens": 16000, "reasoning_effort": "low" });
+        let helium = json!({ "max_tokens": 16000, "reasoning_effort": "minimal" });
         let official = json!({ "store": false, "max_completion_tokens": 16000 });
         let responses = json!({ "store": false, "stream": true });
         let anthropic = json!({ "max_tokens": 16000 });
         let cases = [
+            (Provider::OpenAi, GEMINI, "gemini-helium", &helium),
             (Provider::OpenAi, GEMINI, "gemini-4-neon", &gemini),
             (Provider::OpenAi, GEMINI, "gemini-4-neon-preview", &gemini),
             (Provider::OpenAi, GEMINI, "gemini-4-carbon", &gemini),
