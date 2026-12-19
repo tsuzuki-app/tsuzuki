@@ -8,6 +8,12 @@ To try it, download the installer from GitHub Releases and connect an AI service
 
 [**Website and demos**](https://tsuzuki-app.github.io/) · [**Download from GitHub Releases**](https://github.com/tsuzuki-app/tsuzuki/releases)
 
+## Choose the AI you want to use
+
+- **I already have ChatGPT Plus or Pro.** Sign in with ChatGPT to use your existing plan allowance. ChatGPT Free isn’t supported.
+- **I want to try it for free.** Use the free tier of Gemini or OpenRouter with an API key.
+- **I know which AI service I want to use.** Connect to a service like Gemini, Claude, or OpenRouter with an API key. You can also connect to a compatible local LLM server, though local models haven’t been tested.
+
 ## What Tsuzuki sends
 
 To generate a suggestion, Tsuzuki sends text around the cursor and any relevant writing context from your optional `MEMORY.md` to the AI service you configure. It may also send an image of the active window if it can capture and process it. This data goes directly to the configured service, not to Tsuzuki’s developers.

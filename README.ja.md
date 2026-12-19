@@ -8,6 +8,12 @@ Tsuzukiは、Windows・macOS向けの無料・オープンソースのAI文章�
 
 [**公式サイト・デモ**](https://tsuzuki-app.github.io/ja/) · [**GitHub Releasesからダウンロード**](https://github.com/tsuzuki-app/tsuzuki/releases)
 
+## 使いたいAIを選ぶ
+
+- **ChatGPT Plus・Proを契約している。** ChatGPTでログインすると、契約中のプランの利用枠で使えます。ChatGPT Freeには対応していません。
+- **まず無料で試したい。** GeminiやOpenRouterの無料枠を、APIキーを使って試せます。
+- **使いたいAIサービスが決まっている。** Gemini、Claude、OpenRouterなどにAPIキーで接続できます。互換性のあるローカルLLMサーバーにも接続できますが、動作は未確認です。
+
 ## Tsuzukiが送信する情報
 
 候補を生成するとき、Tsuzukiはカーソル周辺の文章と、任意で登録した `MEMORY.md` の文脈を、設定したAIサービスに送ります。作業中のウィンドウ画像を取得・処理できた場合は、その画像も送ることがあります。これらのデータは設定先に直接送られ、Tsuzukiの開発元には送られません。
