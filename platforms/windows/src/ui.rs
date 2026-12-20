@@ -1,8 +1,8 @@
 //! Runs closures on the UI thread. The core calls the host from its own threads, so everything
 //! that touches a window is posted here and runs inside the message loop.
 
-use std::collections::VecDeque;
 use std::any::Any;
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicIsize, Ordering};

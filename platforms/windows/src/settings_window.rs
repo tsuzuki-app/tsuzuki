@@ -363,11 +363,8 @@ unsafe extern "system" fn window_proc(
         || {
             if message == WM_DESTROY {
                 // The page goes first, then its profile settings.
-                let open = OPEN.with(|open| {
-                    open.try_borrow_mut()
-                        .ok()
-                        .and_then(|mut slot| slot.take())
-                });
+                let open =
+                    OPEN.with(|open| open.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
                 drop(open);
                 return LRESULT(0);
             }

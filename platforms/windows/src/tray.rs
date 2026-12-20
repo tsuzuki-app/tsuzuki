@@ -694,8 +694,8 @@ mod tests {
     fn a_busy_tray_state_does_not_take_the_process_down() {
         use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETTINGCHANGE};
 
-        let window = create(TrayStatus::Active, "Tsuzuki busy test")
-            .expect("create a native tray window");
+        let window =
+            create(TrayStatus::Active, "Tsuzuki busy test").expect("create a native tray window");
         // Hold the state the way a nested callback would, then deliver messages that read it.
         TRAY.with(|tray| {
             let _busy = tray.borrow_mut();
