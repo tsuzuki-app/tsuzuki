@@ -15,6 +15,7 @@ use crate::tray_status::{light_taskbar, FilterAction, MaskBadge, Tracker, TraySt
 use crate::ui::Ui;
 use crate::ui::WM_RUN;
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -44,7 +45,7 @@ const BADGE_TIMER: usize = 2;
 
 struct TrayState {
     window: HWND,
-    icon: HICON,
+    icon: Rc<TrayIcon>,
     taskbar_created: u32,
     tooltip: String,
     size: i32,
@@ -59,6 +60,16 @@ struct TrayState {
     held: bool,
     /// Whether the taskbar is light, which makes the check black instead of white.
     light: bool,
+}
+
+struct TrayIcon(HICON);
+
+impl Drop for TrayIcon {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyIcon(self.0);
+        }
+    }
 }
 
 thread_local! {
@@ -194,42 +205,57 @@ pub fn report_filtered(action: FilterAction) {
 
 /// Shows the check, or keeps it for the full time again. Call on the UI thread.
 fn show_mask_badge() {
-    TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
-        let Some(state) = tray.as_mut() else { return };
+    let Some((window, update)) = TRAY.with(|tray| {
+        let mut tray = tray.try_borrow_mut().ok()?;
+        let state = tray.as_mut()?;
         let was_shown = state.badge.shown();
         state.badge.show(Instant::now());
-        unsafe {
-            // Setting a timer again with the same id restarts it.
-            SetTimer(Some(state.window), BADGE_TIMER, MASK_BADGE_MS, None);
-            if !was_shown {
-                let seconds = elapsed(state);
-                replace_icon(state, seconds);
-            }
-        }
-    });
+        let window = state.window;
+        let update = if was_shown {
+            None
+        } else {
+            redraw(state, elapsed(state))
+        };
+        Some((window, update))
+    }) else {
+        return;
+    };
+    // Setting a timer again with the same id restarts it.
+    unsafe {
+        SetTimer(Some(window), BADGE_TIMER, MASK_BADGE_MS, None);
+    }
+    send_update(update);
 }
 
 /// Takes the badge away once its time is up. Call on the UI thread.
 fn expire_mask_badge() {
-    TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
-        let Some(state) = tray.as_mut() else { return };
+    let Some((window, timer, update)) = TRAY.with(|tray| {
+        let mut tray = tray.try_borrow_mut().ok()?;
+        let state = tray.as_mut()?;
         let now = Instant::now();
-        unsafe {
-            if state.badge.expire(now) {
-                let _ = KillTimer(Some(state.window), BADGE_TIMER);
-                let seconds = elapsed(state);
-                replace_icon(state, seconds);
-            } else if let Some(rest) = state.badge.remaining(now) {
-                // The timer came early; wait for the rest.
-                let rest = rest.as_millis().clamp(1, u128::from(MASK_BADGE_MS)) as u32;
-                SetTimer(Some(state.window), BADGE_TIMER, rest, None);
-            } else {
-                let _ = KillTimer(Some(state.window), BADGE_TIMER);
-            }
+        let window = state.window;
+        let (timer, update) = if state.badge.expire(now) {
+            (None, redraw(state, elapsed(state)))
+        } else {
+            // The timer may have come early.
+            let timer = state
+                .badge
+                .remaining(now)
+                .map(|rest| rest.as_millis().clamp(1, u128::from(MASK_BADGE_MS)) as u32);
+            (timer, None)
+        };
+        Some((window, timer, update))
+    }) else {
+        return;
+    };
+    unsafe {
+        if let Some(rest) = timer {
+            SetTimer(Some(window), BADGE_TIMER, rest, None);
+        } else {
+            let _ = KillTimer(Some(window), BADGE_TIMER);
         }
-    });
+    }
+    send_update(update);
 }
 
 /// Seconds into the hopping dots, or 0 at rest.
@@ -268,24 +294,24 @@ pub fn report_success() {
 /// Shows the status as the dots' colors and the tooltip, with the check while completion is
 /// `held` back for privacy. Call on the UI thread.
 pub fn set_status(status: TrayStatus, tooltip: &str, held: bool) {
-    TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
-        let Some(state) = tray.as_mut() else { return };
+    let update = TRAY.with(|tray| {
+        let mut tray = tray.try_borrow_mut().ok()?;
+        let state = tray.as_mut()?;
         let colors = status.dot_colors();
         let tooltip = fit_tooltip(tooltip);
         if state.colors == colors && state.tooltip == tooltip && state.held == held {
-            return;
+            return None;
         }
         state.tooltip = tooltip;
         if state.colors != colors || state.held != held {
             state.colors = colors;
             state.held = held;
-            let seconds = elapsed(state);
-            unsafe { replace_icon(state, seconds) };
+            redraw(state, elapsed(state))
         } else {
-            unsafe { notify(NIM_MODIFY, state) };
+            Some(TrayNotice::new(state))
         }
     });
+    send_update(update);
 }
 
 /// Creates the hidden window and adds the tray icon. Call on the UI thread.
@@ -321,7 +347,7 @@ pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> 
         let icon = dots_icon(size, 0.0, colors, None)?;
         let state = TrayState {
             window,
-            icon,
+            icon: Rc::new(TrayIcon(icon)),
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             tooltip: fit_tooltip(tooltip),
             size,
@@ -331,85 +357,128 @@ pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> 
             held: false,
             light: read_light_taskbar(),
         };
-        notify(NIM_ADD, &state);
-        TRAY.with(|tray| *tray.borrow_mut() = Some(state));
+        let notice = TrayNotice::new(&state);
+        // Drop any earlier state after the borrow ends.
+        let stored = TRAY.with(|tray| {
+            tray.try_borrow_mut()
+                .map(|mut slot| slot.replace(state))
+                .map_err(|_| ())
+        });
+        match stored {
+            Ok(earlier) => drop(earlier),
+            Err(()) => {
+                log::error!("could not store the tray state: it is in use");
+                let _ = DestroyWindow(window);
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
+            }
+        }
+        notice.send(NIM_ADD);
         Ok(window)
     }
 }
 
 /// Removes the tray icon and destroys the window.
 pub fn destroy() {
-    TRAY.with(|tray| {
-        if let Some(state) = tray.borrow_mut().take() {
-            unsafe {
-                notify(NIM_DELETE, &state);
-                let _ = DestroyIcon(state.icon);
-                let _ = DestroyWindow(state.window);
-            }
+    // DestroyWindow synchronously calls window_proc, which can read TRAY.
+    // Release the RefCell borrow before invoking any Win32 cleanup.
+    let state = TRAY.with(|tray| tray.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
+    if let Some(state) = state {
+        TrayNotice::new(&state).send(NIM_DELETE);
+        unsafe {
+            let _ = DestroyWindow(state.window);
         }
-    });
+    }
 }
 
 /// Changes the tooltip. Call on the UI thread.
 pub fn set_tooltip(text: &str) {
-    TRAY.with(|tray| {
-        if let Some(state) = tray.borrow_mut().as_mut() {
-            let text = fit_tooltip(text);
-            if state.tooltip != text {
-                state.tooltip = text;
-                unsafe { notify(NIM_MODIFY, state) };
-            }
+    let update = TRAY.with(|tray| {
+        let mut tray = tray.try_borrow_mut().ok()?;
+        let state = tray.as_mut()?;
+        let text = fit_tooltip(text);
+        if state.tooltip == text {
+            return None;
         }
+        state.tooltip = text;
+        Some(TrayNotice::new(state))
     });
+    send_update(update);
 }
 
 /// Starts or stops the hopping dots, which show that a prediction is pending. Call on the UI
 /// thread.
 pub fn set_animating(on: bool) {
-    TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
-        let Some(state) = tray.as_mut() else { return };
+    let Some((window, update)) = TRAY.with(|tray| {
+        let mut tray = tray.try_borrow_mut().ok()?;
+        let state = tray.as_mut()?;
         if on == state.animating.is_some() {
-            return;
+            return None;
         }
-        unsafe {
-            if on {
-                state.animating = Some(Instant::now());
-                SetTimer(Some(state.window), ANIMATION_TIMER, DOTS_FRAME_MS, None);
-            } else {
-                state.animating = None;
-                let _ = KillTimer(Some(state.window), ANIMATION_TIMER);
-                replace_icon(state, 0.0);
-            }
-        }
-    });
-}
-
-/// Draws the dots at `elapsed` seconds, with the check if it is shown, and shows them in the
-/// tray.
-unsafe fn replace_icon(state: &mut TrayState, elapsed: f64) {
-    let badge = (state.badge.shown() || state.held).then(|| badge_color(state.light));
-    if let Ok(icon) = dots_icon(state.size, elapsed, state.colors, badge) {
-        let old = std::mem::replace(&mut state.icon, icon);
-        notify(NIM_MODIFY, state);
-        let _ = DestroyIcon(old);
-    }
-}
-
-unsafe fn notify(command: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, state: &TrayState) {
-    let mut data = NOTIFYICONDATAW {
-        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: state.window,
-        uID: TRAY_ID,
-        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-        uCallbackMessage: WM_TRAY,
-        hIcon: state.icon,
-        ..Default::default()
+        state.animating = on.then(Instant::now);
+        let window = state.window;
+        Some((window, if on { None } else { redraw(state, 0.0) }))
+    }) else {
+        return;
     };
-    for (slot, unit) in data.szTip.iter_mut().zip(state.tooltip.encode_utf16()) {
-        *slot = unit;
+    unsafe {
+        if on {
+            SetTimer(Some(window), ANIMATION_TIMER, DOTS_FRAME_MS, None);
+        } else {
+            let _ = KillTimer(Some(window), ANIMATION_TIMER);
+        }
     }
-    let _ = Shell_NotifyIconW(command, &data);
+    send_update(update);
+}
+
+/// Builds a new icon and captures the notification without calling the shell.
+fn redraw(state: &mut TrayState, elapsed: f64) -> Option<TrayNotice> {
+    let badge = (state.badge.shown() || state.held).then(|| badge_color(state.light));
+    state.icon = Rc::new(TrayIcon(
+        dots_icon(state.size, elapsed, state.colors, badge).ok()?,
+    ));
+    Some(TrayNotice::new(state))
+}
+
+/// Owns the icon until the shell call returns, even if that call dispatches a message that
+/// replaces the icon or destroys the window. No tray state can be borrowed during send.
+struct TrayNotice {
+    data: NOTIFYICONDATAW,
+    _icon: Rc<TrayIcon>,
+}
+
+impl TrayNotice {
+    fn new(state: &TrayState) -> Self {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: state.window,
+            uID: TRAY_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: state.icon.0,
+            ..Default::default()
+        };
+        for (slot, unit) in data.szTip.iter_mut().zip(state.tooltip.encode_utf16()) {
+            *slot = unit;
+        }
+        Self {
+            data,
+            _icon: Rc::clone(&state.icon),
+        }
+    }
+
+    fn send(self, command: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) {
+        unsafe {
+            let _ = Shell_NotifyIconW(command, &self.data);
+        }
+    }
+}
+
+fn send_update(update: Option<TrayNotice>) {
+    if let Some(update) = update {
+        update.send(NIM_MODIFY);
+    }
 }
 
 unsafe extern "system" fn window_proc(
@@ -418,19 +487,28 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // A panic must not unwind into Windows, where it aborts the process.
+    crate::ui::guarded(
+        "the tray window procedure",
+        || unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        || unsafe { dispatch(window, message, wparam, lparam) },
+    )
+}
+
+unsafe fn dispatch(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_RUN => {
             app::drain_ui();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => {
-            TRAY.with(|tray| {
-                if let Some(state) = tray.borrow_mut().as_mut() {
-                    if let Some(start) = state.animating {
-                        replace_icon(state, start.elapsed().as_secs_f64());
-                    }
-                }
+            let update = TRAY.with(|tray| {
+                let mut tray = tray.try_borrow_mut().ok()?;
+                let state = tray.as_mut()?;
+                let start = state.animating?;
+                redraw(state, start.elapsed().as_secs_f64())
             });
+            send_update(update);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == BADGE_TIMER => {
@@ -439,18 +517,21 @@ unsafe extern "system" fn window_proc(
         }
         WM_SETTINGCHANGE => {
             // The taskbar may have turned light or dark; the check follows it.
-            TRAY.with(|tray| {
-                if let Some(state) = tray.borrow_mut().as_mut() {
-                    let light = read_light_taskbar();
-                    if light != state.light {
-                        state.light = light;
-                        if state.badge.shown() || state.held {
-                            let seconds = elapsed(state);
-                            replace_icon(state, seconds);
-                        }
-                    }
+            let light = read_light_taskbar();
+            let update = TRAY.with(|tray| {
+                let mut tray = tray.try_borrow_mut().ok()?;
+                let state = tray.as_mut()?;
+                if light == state.light {
+                    return None;
+                }
+                state.light = light;
+                if state.badge.shown() || state.held {
+                    redraw(state, elapsed(state))
+                } else {
+                    None
                 }
             });
+            send_update(update);
             DefWindowProcW(window, message, wparam, lparam)
         }
         WM_TRAY => {
@@ -466,16 +547,14 @@ unsafe extern "system" fn window_proc(
         _ => {
             // Add the icon again after Explorer restarts.
             let restarted = TRAY.with(|tray| {
-                tray.borrow()
+                tray.try_borrow()
+                    .ok()?
                     .as_ref()
-                    .is_some_and(|state| state.taskbar_created == message)
+                    .filter(|state| state.taskbar_created == message)
+                    .map(TrayNotice::new)
             });
-            if restarted {
-                TRAY.with(|tray| {
-                    if let Some(state) = tray.borrow().as_ref() {
-                        notify(NIM_ADD, state);
-                    }
-                });
+            if let Some(restarted) = restarted {
+                restarted.send(NIM_ADD);
                 return LRESULT(0);
             }
             DefWindowProcW(window, message, wparam, lparam)
@@ -587,4 +666,67 @@ unsafe fn read_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
         Some(&mut size),
     );
     (status == ERROR_SUCCESS).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    #[test]
+    fn tray_notice_keeps_the_icon_alive_across_replacement_and_shutdown() {
+        create(TrayStatus::Active, "Tsuzuki update test").expect("create a native tray window");
+        let first = TRAY.with(|tray| TrayNotice::new(tray.borrow().as_ref().unwrap()));
+        assert_eq!(Rc::strong_count(&first._icon), 2);
+
+        set_animating(true);
+        set_animating(false); // Redraws and replaces the icon.
+        let current = TRAY.with(|tray| TrayNotice::new(tray.borrow().as_ref().unwrap()));
+        let replaced = !Rc::ptr_eq(&first._icon, &current._icon);
+        destroy();
+
+        assert!(replaced);
+        assert_eq!(Rc::strong_count(&first._icon), 1);
+        assert_eq!(Rc::strong_count(&current._icon), 1);
+    }
+
+    #[test]
+    fn a_busy_tray_state_does_not_take_the_process_down() {
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETTINGCHANGE};
+
+        let window = create(TrayStatus::Active, "Tsuzuki busy test")
+            .expect("create a native tray window");
+        // Hold the state the way a nested callback would, then deliver messages that read it.
+        TRAY.with(|tray| {
+            let _busy = tray.borrow_mut();
+            unsafe {
+                SendMessageW(window, WM_SETTINGCHANGE, None, None);
+                SendMessageW(window, WM_TIMER, Some(WPARAM(ANIMATION_TIMER)), None);
+                SendMessageW(window, WM_TIMER, Some(WPARAM(BADGE_TIMER)), None);
+                SendMessageW(window, WM_APP + 77, None, None);
+            }
+            set_tooltip("busy");
+            set_animating(true);
+            set_animating(false);
+            report_paused(true);
+            destroy(); // Cannot take the state; must not panic.
+        });
+        assert!(TRAY.with(|tray| tray.borrow().is_some()));
+        destroy();
+        assert!(TRAY.with(|tray| tray.borrow().is_none()));
+    }
+
+    #[test]
+    fn destroys_the_tray_window_without_holding_its_state_borrow() {
+        let window = create(TrayStatus::Active, "Tsuzuki shutdown test")
+            .expect("create a native tray window");
+        assert!(unsafe { IsWindow(Some(window)) }.as_bool());
+
+        // Destruction dispatches WM_NCDESTROY to the real window proc.
+        destroy();
+
+        assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
+        assert!(TRAY.with(|tray| tray.borrow().is_none()));
+        destroy();
+    }
 }

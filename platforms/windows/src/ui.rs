@@ -2,7 +2,9 @@
 //! that touches a window is posted here and runs inside the message loop.
 
 use std::collections::VecDeque;
+use std::any::Any;
 use std::ffi::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -12,6 +14,27 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub const WM_RUN: u32 = WM_APP + 2;
 
 type Task = Box<dyn FnOnce() + Send>;
+
+/// Runs `body`, which a native callback calls. A panic cannot unwind through the Win32 frames
+/// below it: Rust aborts there, and Windows reports the exit as 0xC0000409. The panic is logged
+/// instead, and `fallback` supplies the callback's result.
+pub(crate) fn guarded<R>(what: &str, fallback: impl FnOnce() -> R, body: impl FnOnce() -> R) -> R {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(payload) => {
+            log::error!("{what} panicked: {}", panic_message(payload.as_ref()));
+            fallback()
+        }
+    }
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("an unknown panic")
+}
 
 pub struct Ui {
     window: AtomicIsize,
@@ -50,7 +73,8 @@ impl Ui {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .pop_front();
             match task {
-                Some(task) => task(),
+                // One failing closure must not stop the others, or take the process down.
+                Some(task) => guarded("a UI task", || (), task),
                 None => return,
             }
         }
@@ -68,5 +92,35 @@ impl Ui {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_panic_in_a_callback_becomes_the_fallback() {
+        assert_eq!(guarded("test", || 7, || panic!("boom")), 7);
+        assert_eq!(guarded("test", || 7, || 1), 1);
+        assert_eq!(guarded("test", || 7, || std::panic::panic_any(5_u8)), 7);
+    }
+
+    #[test]
+    fn a_panicking_task_does_not_stop_the_queue() {
+        let ui = Ui::new();
+        let ran = Arc::new(AtomicUsize::new(0));
+        for fail in [false, true, false] {
+            let ran = ran.clone();
+            ui.post(move || {
+                if fail {
+                    panic!("task failed");
+                }
+                ran.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+        ui.drain();
+        assert_eq!(ran.load(Ordering::SeqCst), 2);
     }
 }

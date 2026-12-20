@@ -197,7 +197,7 @@ pub fn run(args: Vec<String>) -> i32 {
     let memory_stop = memory_watch
         .start(app.engine.clone())
         .inspect_err(|error| log::info!("could not watch MEMORY.md: {error}"));
-    message_loop();
+    let exit_code = message_loop();
     drop(memory_stop);
     // Stop watching input before the tray goes away; the threads end here.
     drop(
@@ -210,7 +210,7 @@ pub fn run(args: Vec<String>) -> i32 {
     notification::destroy();
     settings_window::close();
     tray::destroy();
-    0
+    exit_code
 }
 
 fn notice_texts(strings: &Strings) -> NoticeTexts {
@@ -242,12 +242,22 @@ fn diagnose_input(options: &Options) -> ! {
     }
 }
 
-fn message_loop() {
+fn message_loop() -> i32 {
     unsafe {
         let mut message = MSG::default();
-        while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+        loop {
+            match GetMessageW(&mut message, None, 0, 0).0 {
+                -1 => {
+                    let error = std::io::Error::last_os_error();
+                    log::error!("could not read a Windows UI message: {error}");
+                    return 1;
+                }
+                0 => return message.wParam.0 as i32,
+                _ => {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
         }
     }
 }

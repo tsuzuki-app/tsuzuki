@@ -137,7 +137,7 @@ struct Open {
 }
 
 thread_local! {
-    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<Rc<Open>>> = const { RefCell::new(None) };
 }
 
 /// The window handle in the form that `wry` wants.
@@ -154,7 +154,12 @@ impl HasWindowHandle for Handle {
 
 /// Opens the requested page, or brings it to the front if it is already open. Call on the UI thread.
 pub fn open(context: SettingsContext) -> Result<(), String> {
-    let existing = OPEN.with(|open| open.borrow().as_ref().map(|open| (open.page, open.window)));
+    let existing = OPEN.with(|open| {
+        open.try_borrow()
+            .ok()?
+            .as_ref()
+            .map(|open| (open.page, open.window))
+    });
     if let Some((page, window)) = existing {
         if page != context.page {
             unsafe { DestroyWindow(window) }.map_err(|error| error.to_string())?;
@@ -165,7 +170,14 @@ pub fn open(context: SettingsContext) -> Result<(), String> {
     let window = create_window(&context.title, context.page.size())?;
     match build_web_view(window, context) {
         Ok(open) => {
-            OPEN.with(|slot| *slot.borrow_mut() = Some(open));
+            // Drop an earlier Open (a nested open() can leave one) after the borrow ends: closing
+            // its WebView can run native code.
+            let earlier = OPEN.with(|slot| {
+                slot.try_borrow_mut()
+                    .ok()
+                    .and_then(|mut slot| slot.replace(Rc::new(open)))
+            });
+            drop(earlier);
             let result = present(window);
             if result.is_err() {
                 close();
@@ -204,7 +216,7 @@ fn present(window: HWND) -> Result<(), String> {
 
 /// Closes the window if it is open. Call on the UI thread.
 pub fn close() {
-    let window = OPEN.with(|open| open.borrow().as_ref().map(|open| open.window));
+    let window = OPEN.with(|open| open.try_borrow().ok()?.as_ref().map(|open| open.window));
     if let Some(window) = window {
         unsafe {
             let _ = DestroyWindow(window);
@@ -296,17 +308,19 @@ fn build_web_view(window: HWND, context: SettingsContext) -> Result<Open, String
 
 /// Hands an answer to the page.
 fn answer(window_id: isize, reply: &str) {
-    OPEN.with(|open| {
-        if let Some(open) = open
-            .borrow()
+    // Keep the WebView and its profile alive, but release the slot borrow before calling COM.
+    let open = OPEN.with(|open| {
+        open.try_borrow()
+            .ok()?
             .as_ref()
             .filter(|open| open.window.0 as isize == window_id)
-        {
-            let _ = open
-                .webview
-                .evaluate_script(&format!("window.tsuzukiReply({reply})"));
-        }
+            .cloned()
     });
+    if let Some(open) = open {
+        let _ = open
+            .webview
+            .evaluate_script(&format!("window.tsuzukiReply({reply})"));
+    }
 }
 
 fn serve(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>> {
@@ -342,13 +356,24 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if message == WM_DESTROY {
-        // The page goes first, then its profile settings.
-        let open = OPEN.with(|open| open.borrow_mut().take());
-        drop(open);
-        return LRESULT(0);
-    }
-    DefWindowProcW(window, message, wparam, lparam)
+    // A panic must not unwind into Windows, where it aborts the process.
+    crate::ui::guarded(
+        "the settings window procedure",
+        || unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        || {
+            if message == WM_DESTROY {
+                // The page goes first, then its profile settings.
+                let open = OPEN.with(|open| {
+                    open.try_borrow_mut()
+                        .ok()
+                        .and_then(|mut slot| slot.take())
+                });
+                drop(open);
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        },
+    )
 }
 
 #[cfg(test)]
@@ -394,5 +419,23 @@ mod placement_tests {
         assert_eq!(placement.height, (728 - 40) * 92 / 100);
         assert!(placement.x >= work.0 && placement.x + placement.width <= work.2);
         assert!(placement.y >= work.1 && placement.y + placement.height <= work.3);
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn closing_while_the_slot_is_busy_does_not_take_the_process_down() {
+        let window = create_window("Tsuzuki guard test", (400, 300)).expect("create a window");
+        OPEN.with(|slot| {
+            let _busy = slot.borrow_mut();
+            // WM_DESTROY cannot take the slot now; it must not panic.
+            unsafe { DestroyWindow(window) }.expect("destroy the window");
+            answer(window.0 as isize, "null");
+            close();
+        });
+        assert!(OPEN.with(|slot| slot.borrow().is_none()));
     }
 }
