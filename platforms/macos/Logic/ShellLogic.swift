@@ -370,6 +370,40 @@ struct CompositionTracker<Element> {
 
 // MARK: - Text and caret
 
+/// Integer geometry passed to the shared engine. AX rectangles can be missing or unusable.
+struct CaretSnapshotRect: Equatable {
+    let x: Int32
+    let y: Int32
+    let width: Int32
+    let height: Int32
+}
+
+func checkedCaretSnapshotRect(_ rect: CGRect) -> CaretSnapshotRect? {
+    guard !rect.isNull, !rect.isInfinite, rect.size.width >= 0, rect.size.height > 0,
+          let x = Int32(exactly: rect.origin.x.rounded()),
+          let y = Int32(exactly: rect.origin.y.rounded()),
+          let width = Int32(exactly: rect.size.width.rounded()),
+          let height = Int32(exactly: rect.size.height.rounded()), height > 0,
+          !x.addingReportingOverflow(width).overflow,
+          !y.addingReportingOverflow(height).overflow else { return nil }
+    return CaretSnapshotRect(x: x, y: y, width: width, height: height)
+}
+
+/// Bound the full frame handed to ScreenCaptureKit, not just the eventual page crop.
+/// Eight million pixels are enough for a 4K frame and cap the raw image allocation.
+func checkedCaptureDimensions(width: CGFloat, height: CGFloat,
+                              minimumHeight: Int = 1) -> (width: Int, height: Int)? {
+    let maxSide: CGFloat = 4096
+    let maxPixels = 8 * 1024 * 1024
+    guard width.isFinite, height.isFinite, width > 0, height > 0,
+          width <= maxSide, height <= maxSide else { return nil }
+    let pixelWidth = max(1, Int(width.rounded()))
+    let pixelHeight = max(minimumHeight, Int(height.rounded()))
+    guard pixelHeight <= Int(maxSide), pixelHeight > 0,
+          pixelWidth <= maxPixels / pixelHeight else { return nil }
+    return (pixelWidth, pixelHeight)
+}
+
 /// What the shell read from a field: its whole text, where the caret is in it (in UTF-16 units),
 /// and the caret's rectangle in top-left screen coordinates.
 struct FieldReading: Equatable {

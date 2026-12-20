@@ -1125,6 +1125,15 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func snapshot(accessibilityChecked: Bool = false) -> Field? {
         skipReason = nil
+        guard let current = readField(accessibilityChecked: accessibilityChecked) else { return nil }
+        guard checkedCaretSnapshotRect(current.caret) != nil else {
+            skipReason = "invalid-caret-geometry"
+            return nil
+        }
+        return current
+    }
+
+    private func readField(accessibilityChecked: Bool) -> Field? {
         guard accessibilityChecked || AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
               focusReadable(secureInput: IsSecureEventInputEnabled(), bundleIdentifier: app.bundleIdentifier,
                                 windowTitle: { focusedWindowTitle(app) })
@@ -1229,11 +1238,10 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reset()
             return
         }
-        if stateLog.isOn {
-            let caret = current.caret
+        if stateLog.isOn, let caret = checkedCaretSnapshotRect(current.caret) {
             logState("field role=\(attribute(current.element, kAXRoleAttribute) as? String ?? "-") "
                 + "length=\(current.text.utf16.count) offset=\(current.offset) "
-                + "caret=\(Int(caret.minX)),\(Int(caret.minY)),\(Int(caret.width)),\(Int(caret.height))",
+                + "caret=\(caret.x),\(caret.y),\(caret.width),\(caret.height)",
                 state: "field")
         }
         if field?.matches(current) != true {
@@ -1254,8 +1262,8 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The shell-side half of the engine's capture: the same field as `snapshot()`, as an
     /// InputSnapshot. The caret is converted to integers in the same coordinate system as AX.
     fileprivate func capture(wantImage: Bool) -> (InputSnapshot, WindowCapture.Target?)? {
-        guard let current = snapshot() else { return nil }
-        let caret = current.caret
+        guard let current = snapshot(), let caret = checkedCaretSnapshotRect(current.caret)
+        else { return nil }
         let target: WindowCapture.Target?
         if wantImage {
             target = WindowCapture.target(of: current.element) { app in
@@ -1269,8 +1277,7 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
             before: before,
             after: current.skipFollowingLinePlaceholder ? String(after.dropFirst()) : after,
             hasSelection: false,
-            caret: Rect(x: Int32(caret.minX.rounded()), y: Int32(caret.minY.rounded()),
-                        width: Int32(caret.width.rounded()), height: Int32(caret.height.rounded())),
+            caret: Rect(x: caret.x, y: caret.y, width: caret.width, height: caret.height),
             direction: .leftToRight,
             image: nil), target)
     }

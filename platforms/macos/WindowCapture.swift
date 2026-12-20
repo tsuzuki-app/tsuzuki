@@ -105,9 +105,13 @@ enum WindowCapture {
                   let window = content.windows.first(where: {
                       $0.windowID == windowID && $0.owningApplication?.processID == pid
                   }) else { return }
+            guard window.frame.width.isFinite, window.frame.width > 0,
+                  let dimensions = checkedCaptureDimensions(
+                      width: 64, height: 64 * window.frame.height / max(1, window.frame.width),
+                      minimumHeight: 16) else { return }
             let configuration = SCStreamConfiguration()
-            configuration.width = 64
-            configuration.height = max(16, Int((64 * window.frame.height / max(1, window.frame.width)).rounded()))
+            configuration.width = dimensions.width
+            configuration.height = dimensions.height
             configuration.showsCursor = false
             configuration.capturesAudio = false
             let filter = SCContentFilter(desktopIndependentWindow: window)
@@ -168,11 +172,15 @@ enum WindowCapture {
         // Scale so that the kept area's longer side fits; never scale up past the screen's pixels.
         let pixelsPerPoint = NSScreen.screens
             .first(where: { $0.frame.width > 0 })?.backingScaleFactor ?? 2
+        guard pixelsPerPoint.isFinite, pixelsPerPoint > 0 else { return nil }
         let scale = min(pixelsPerPoint, maxSide / max(area.width, area.height))
+        // If the crop is small compared with the window, this may be much larger than maxSide.
+        guard let dimensions = checkedCaptureDimensions(
+            width: frame.width * scale, height: frame.height * scale) else { return nil }
 
         let configuration = SCStreamConfiguration()
-        configuration.width = max(1, Int((frame.width * scale).rounded()))
-        configuration.height = max(1, Int((frame.height * scale).rounded()))
+        configuration.width = dimensions.width
+        configuration.height = dimensions.height
         configuration.showsCursor = false
         let filter = SCContentFilter(desktopIndependentWindow: window)
         #if TSUZUKI_TRACE_SCREEN_PERMISSION
