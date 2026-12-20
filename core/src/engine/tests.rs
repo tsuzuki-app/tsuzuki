@@ -814,10 +814,11 @@ async fn trigger_rules_skip_empty_fields_selections_and_text_after_the_caret() {
 #[tokio::test(start_paused = true)]
 async fn secrets_are_read_without_the_state_lock() {
     let host = FakeHost::with_text("Hello");
+    let transport = FakeTransport::answering("x");
     let (engine, _directory) = start(
         local_config("https://example.test/v1"),
         host.clone(),
-        FakeTransport::answering("x"),
+        transport.clone(),
     );
     let engine_weak = Arc::downgrade(&engine);
     let asked = Arc::new(AtomicBool::new(false));
@@ -843,6 +844,21 @@ async fn secrets_are_read_without_the_state_lock() {
     settle().await;
     assert!(asked.load(Ordering::SeqCst));
     assert!(free.load(Ordering::SeqCst));
+    assert!(
+        host.notices().is_empty(),
+        "the cancelled preflight must not notify"
+    );
+    assert!(
+        transport.sent().is_empty(),
+        "the cancelled preflight must not send"
+    );
+
+    *host.on_secret_get.lock().unwrap() = None;
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    settle().await;
+    assert_eq!(host.notices(), vec![Notice::ApiKeyMissing]);
+    assert!(transport.sent().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

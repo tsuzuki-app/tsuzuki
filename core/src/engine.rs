@@ -600,6 +600,16 @@ impl Engine {
         self.host.notify(notice);
     }
 
+    /// Publish after checking the generation, while its state guard is still held.
+    fn publish_preparation_notices(&self, notices: Vec<PreparationNotice>) {
+        for notice in notices {
+            match notice {
+                PreparationNotice::Immediate(notice) => self.host.notify(notice),
+                PreparationNotice::Throttled(notice) => self.notify_once(notice),
+            }
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
@@ -672,10 +682,13 @@ impl Engine {
                         return;
                     }
                     // Defer notices about requests that cannot be sent until after the pause.
-                    let prepared = self.prepare(&settings, None, snapshot.clone(), true);
+                    let mut notices = Vec::new();
+                    let prepared =
+                        self.prepare(&settings, None, snapshot.clone(), true, &mut notices);
                     let Some(_state) = self.current(generation) else {
                         return;
                     };
+                    self.publish_preparation_notices(notices);
                     if let Prepared::Skip = prepared {
                         self.host.prediction_skipped();
                         return;
@@ -726,16 +739,17 @@ impl Engine {
             caret: snapshot.caret,
         };
         let direction = snapshot.direction;
-        let Prepared::Ready(mut request) =
-            self.prepare(&settings, memory.as_deref(), snapshot, false)
-        else {
-            self.report_skip(generation);
-            return;
-        };
+        let mut notices = Vec::new();
+        let prepared = self.prepare(&settings, memory.as_deref(), snapshot, false, &mut notices);
 
         let lookup_ms = lookup_started.elapsed().as_millis();
-        {
+        let mut request = {
             let Some(mut state) = self.current(generation) else {
+                return;
+            };
+            self.publish_preparation_notices(notices);
+            let Prepared::Ready(request) = prepared else {
+                self.host.prediction_skipped();
                 return;
             };
             if !self.host.capture_is_current() {
@@ -746,7 +760,8 @@ impl Engine {
             state.in_flight = true;
             log::info!("prediction requested");
             self.host.show_pending(anchor);
-        }
+            request
+        };
         let sent_at = Instant::now();
         let result = self.send(&mut request).await;
         let result = match result {
@@ -901,7 +916,7 @@ impl Engine {
     }
 
     /// Applies the trigger rules and the sensitive-data filter, and builds the request. When
-    /// nothing should be sent it says so after any notice; in the `preflight`, before the pause,
+    /// nothing should be sent it collects any notice for the current generation. In `preflight`,
     /// a missing sign-in or text that cannot be masked is [`Prepared::Later`] without a notice,
     /// because the check after the pause gives it.
     fn prepare(
@@ -910,6 +925,7 @@ impl Engine {
         memory: Option<&str>,
         snapshot: InputSnapshot,
         preflight: bool,
+        notices: &mut Vec<PreparationNotice>,
     ) -> Prepared {
         let skip = if snapshot.has_selection {
             Some("a selection")
@@ -924,16 +940,18 @@ impl Engine {
             log::info!("prediction skipped: {reason}");
             return Prepared::Skip;
         }
-        let fail = |message: String| {
-            self.host.notify(Notice::RequestFailed { message });
+        let fail = |notices: &mut Vec<_>, message: String| {
+            notices.push(PreparationNotice::Immediate(Notice::RequestFailed {
+                message,
+            }));
             Prepared::Skip
         };
         let endpoint = match api_endpoint(settings.provider, settings.base_url.as_deref()) {
             Ok(endpoint) => endpoint,
-            Err(message) => return fail(message),
+            Err(message) => return fail(notices, message),
         };
         let Ok(url) = Url::parse(&endpoint) else {
-            return fail("Invalid API endpoint.".into());
+            return fail(notices, "Invalid API endpoint.".into());
         };
         let chatgpt = settings.provider == Provider::ChatGpt;
         let api_key = if chatgpt {
@@ -943,7 +961,7 @@ impl Engine {
                 if preflight {
                     return Prepared::Later;
                 }
-                self.notify_once(Notice::SignInRequired);
+                notices.push(PreparationNotice::Throttled(Notice::SignInRequired));
                 return Prepared::Skip;
             }
             None
@@ -951,7 +969,7 @@ impl Engine {
             match self.host.secret_get(endpoint.clone()) {
                 Some(key) if !key.is_empty() => Some(key),
                 _ => {
-                    self.notify_once(Notice::ApiKeyMissing);
+                    notices.push(PreparationNotice::Throttled(Notice::ApiKeyMissing));
                     return Prepared::Skip;
                 }
             }
@@ -960,7 +978,7 @@ impl Engine {
         };
         if !chatgpt {
             if let Err(error) = check_transport(&url, api_key.as_deref()) {
-                return fail(error.to_string());
+                return fail(notices, error.to_string());
             }
         }
 
@@ -969,13 +987,13 @@ impl Engine {
             match protect_window_image(&image) {
                 ImageProtection::Safe => Some(encode(&image.jpeg)),
                 ImageProtection::Redacted(jpeg) => {
-                    self.host.notify(Notice::SensitiveImageRedacted);
+                    notices.push(PreparationNotice::Immediate(Notice::SensitiveImageRedacted));
                     Some(encode(&jpeg))
                 }
                 // Without OCR the image cannot be checked, so it is not sent.
                 ImageProtection::Omitted => None,
                 ImageProtection::SensitiveOmitted => {
-                    self.host.notify(Notice::SensitiveImageOmitted);
+                    notices.push(PreparationNotice::Immediate(Notice::SensitiveImageOmitted));
                     None
                 }
             }
@@ -1004,18 +1022,18 @@ impl Engine {
             "local_datetime": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
         })) {
             Ok(built) => built,
-            Err(message) => return fail(message),
+            Err(message) => return fail(notices, message),
         };
         let blocked = built.get("error").is_some_and(|error| !error.is_null());
         if blocked && preflight {
             return Prepared::Later;
         }
         if built["sensitive"] == true && !preflight {
-            self.host.notify(if blocked {
+            notices.push(PreparationNotice::Immediate(if blocked {
                 Notice::SensitiveTextBlocked
             } else {
                 Notice::SensitiveTextProtected
-            });
+            }));
         }
         if blocked {
             return Prepared::Skip;
@@ -1040,10 +1058,15 @@ impl Engine {
 enum Prepared {
     /// The request to send.
     Ready(PredictionRequest),
-    /// Nothing is sent, and any notice has been given.
+    /// Nothing is sent; a separate notice may explain why.
     Skip,
     /// Nothing will be sent, but only the check after the pause gives the notice.
     Later,
+}
+
+enum PreparationNotice {
+    Immediate(Notice),
+    Throttled(Notice),
 }
 
 fn chatgpt_auth_error(error: AuthError) -> SendError {
