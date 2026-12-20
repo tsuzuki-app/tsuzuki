@@ -385,6 +385,23 @@ func splitAtCaret(_ text: String, offset: Int) -> (before: String, after: String
      String(decoding: text.utf16.dropFirst(offset).prefix(2001), as: UTF16.self))
 }
 
+/// AX metadata crosses a process boundary and need not contain a usable line or range.
+enum CaretMetadataError: Error {
+    case invalid
+}
+
+func caretLineScan(start: Int) throws -> Range<Int> {
+    let (end, overflow) = start.addingReportingOverflow(1000)
+    guard start >= 0, !overflow else { throw CaretMetadataError.invalid }
+    return start..<end
+}
+
+func caretLineEnd(location: Int, length: Int) throws -> Int {
+    let (end, overflow) = location.addingReportingOverflow(length)
+    guard location >= 0, length >= 0, !overflow else { throw CaretMetadataError.invalid }
+    return end
+}
+
 /// Where an AX selection offset falls in the field's AXValue. Safari puts one extra line break
 /// into AXValue after each paragraph with a margin (Gemini's <p> lines), while selections,
 /// bounds and line ranges leave it out. Such a break doubles a run of line breaks, so when the
@@ -393,7 +410,7 @@ func splitAtCaret(_ text: String, offset: Int) -> (before: String, after: String
 ///
 /// `lineRangesEnd` reads the end of the field's last line in selection offsets, or nil when the
 /// field has no insertion point line; it is read only when the text has such runs.
-func valueOffset(text: String, selection: Int, lineRangesEnd: () -> Int?) -> Int {
+func valueOffset(text: String, selection: Int, lineRangesEnd: () throws -> Int?) rethrows -> Int {
     let units = Array(text.utf16)
     var runs = 0
     var index = 0
@@ -403,7 +420,7 @@ func valueOffset(text: String, selection: Int, lineRangesEnd: () -> Int?) -> Int
         if length >= 2 { runs += 1 }
         index += max(length, 1)
     }
-    guard runs > 0, let total = lineRangesEnd(), total > 0, units.count - total == runs else {
+    guard runs > 0, let total = try lineRangesEnd(), total > 0, units.count - total == runs else {
         return selection
     }
     var offset = 0

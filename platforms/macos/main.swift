@@ -314,20 +314,21 @@ private func inputMethodActive() -> Bool {
 
 /// Where an AX selection offset falls in the field's AXValue (see `valueOffset(text:…)`): the
 /// end of the field's last line is read from its line ranges.
-private func valueOffset(_ element: AXUIElement, text: String, selection: Int) -> Int {
-    valueOffset(text: text, selection: selection) {
+private func valueOffset(_ element: AXUIElement, text: String, selection: Int) -> Int? {
+    try? valueOffset(text: text, selection: selection) {
         guard let first = attribute(element, "AXInsertionPointLineNumber") as? Int else { return nil }
         var total = 0
-        for line in max(first, 0)..<max(first, 0) + 1000 {
+        for line in try caretLineScan(start: first) {
             var value: CFTypeRef?
             var range = CFRange()
             guard AXUIElementCopyParameterizedAttributeValue(
                       element, kAXRangeForLineParameterizedAttribute as CFString,
                       NSNumber(value: line), &value) == .success,
                   let value, CFGetTypeID(value) == AXValueGetTypeID(),
-                  AXValueGetValue(value as! AXValue, .cfRange, &range),
-                  range.length > 0 else { break }
-            total = max(total, range.location + range.length)
+                  AXValueGetValue(value as! AXValue, .cfRange, &range) else { break }
+            let end = try caretLineEnd(location: range.location, length: range.length)
+            guard range.length != 0 else { break }
+            total = max(total, end)
         }
         return total
     }
@@ -1169,7 +1170,10 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The caret may be anywhere: the text after it goes to the engine, which completes only
         // where the rest of the caret's line is blank. `sel` counts as AX ranges do; `end` is the
         // same place in `text`, which can hold extra line breaks.
-        let end = valueOffset(element, text: text, selection: sel)
+        guard let end = valueOffset(element, text: text, selection: sel) else {
+            skipReason = "invalid-caret-metadata"
+            return nil
+        }
         let hidden = !CFEqual(focus, element)
         if !hidden, let line = trailingEmptyLine(text: text, offset: end),
            let caret = emptyWebLineCaret(element, placeholder: line.placeholder) {
