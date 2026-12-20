@@ -206,7 +206,7 @@ pub fn report_filtered(action: FilterAction) {
 /// Shows the check, or keeps it for the full time again. Call on the UI thread.
 fn show_mask_badge() {
     let Some((window, update)) = TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
+        let mut tray = tray.try_borrow_mut().ok()?;
         let state = tray.as_mut()?;
         let was_shown = state.badge.shown();
         state.badge.show(Instant::now());
@@ -230,7 +230,7 @@ fn show_mask_badge() {
 /// Takes the badge away once its time is up. Call on the UI thread.
 fn expire_mask_badge() {
     let Some((window, timer, update)) = TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
+        let mut tray = tray.try_borrow_mut().ok()?;
         let state = tray.as_mut()?;
         let now = Instant::now();
         let window = state.window;
@@ -295,7 +295,7 @@ pub fn report_success() {
 /// `held` back for privacy. Call on the UI thread.
 pub fn set_status(status: TrayStatus, tooltip: &str, held: bool) {
     let update = TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
+        let mut tray = tray.try_borrow_mut().ok()?;
         let state = tray.as_mut()?;
         let colors = status.dot_colors();
         let tooltip = fit_tooltip(tooltip);
@@ -358,7 +358,22 @@ pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> 
             light: read_light_taskbar(),
         };
         let notice = TrayNotice::new(&state);
-        TRAY.with(|tray| *tray.borrow_mut() = Some(state));
+        // Drop any earlier state after the borrow ends.
+        let stored = TRAY.with(|tray| {
+            tray.try_borrow_mut()
+                .map(|mut slot| slot.replace(state))
+                .map_err(|_| ())
+        });
+        match stored {
+            Ok(earlier) => drop(earlier),
+            Err(()) => {
+                log::error!("could not store the tray state: it is in use");
+                let _ = DestroyWindow(window);
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
+            }
+        }
         notice.send(NIM_ADD);
         Ok(window)
     }
@@ -368,7 +383,7 @@ pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> 
 pub fn destroy() {
     // DestroyWindow synchronously calls window_proc, which can read TRAY.
     // Release the RefCell borrow before invoking any Win32 cleanup.
-    let state = TRAY.with(|tray| tray.borrow_mut().take());
+    let state = TRAY.with(|tray| tray.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
     if let Some(state) = state {
         TrayNotice::new(&state).send(NIM_DELETE);
         unsafe {
@@ -380,7 +395,7 @@ pub fn destroy() {
 /// Changes the tooltip. Call on the UI thread.
 pub fn set_tooltip(text: &str) {
     let update = TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
+        let mut tray = tray.try_borrow_mut().ok()?;
         let state = tray.as_mut()?;
         let text = fit_tooltip(text);
         if state.tooltip == text {
@@ -396,7 +411,7 @@ pub fn set_tooltip(text: &str) {
 /// thread.
 pub fn set_animating(on: bool) {
     let Some((window, update)) = TRAY.with(|tray| {
-        let mut tray = tray.borrow_mut();
+        let mut tray = tray.try_borrow_mut().ok()?;
         let state = tray.as_mut()?;
         if on == state.animating.is_some() {
             return None;
@@ -472,6 +487,15 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // A panic must not unwind into Windows, where it aborts the process.
+    crate::ui::guarded(
+        "the tray window procedure",
+        || unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        || unsafe { dispatch(window, message, wparam, lparam) },
+    )
+}
+
+unsafe fn dispatch(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_RUN => {
             app::drain_ui();
@@ -479,7 +503,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => {
             let update = TRAY.with(|tray| {
-                let mut tray = tray.borrow_mut();
+                let mut tray = tray.try_borrow_mut().ok()?;
                 let state = tray.as_mut()?;
                 let start = state.animating?;
                 redraw(state, start.elapsed().as_secs_f64())
@@ -495,7 +519,7 @@ unsafe extern "system" fn window_proc(
             // The taskbar may have turned light or dark; the check follows it.
             let light = read_light_taskbar();
             let update = TRAY.with(|tray| {
-                let mut tray = tray.borrow_mut();
+                let mut tray = tray.try_borrow_mut().ok()?;
                 let state = tray.as_mut()?;
                 if light == state.light {
                     return None;
@@ -523,7 +547,8 @@ unsafe extern "system" fn window_proc(
         _ => {
             // Add the icon again after Explorer restarts.
             let restarted = TRAY.with(|tray| {
-                tray.borrow()
+                tray.try_borrow()
+                    .ok()?
                     .as_ref()
                     .filter(|state| state.taskbar_created == message)
                     .map(TrayNotice::new)
@@ -663,6 +688,32 @@ mod tests {
         assert!(replaced);
         assert_eq!(Rc::strong_count(&first._icon), 1);
         assert_eq!(Rc::strong_count(&current._icon), 1);
+    }
+
+    #[test]
+    fn a_busy_tray_state_does_not_take_the_process_down() {
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETTINGCHANGE};
+
+        let window = create(TrayStatus::Active, "Tsuzuki busy test")
+            .expect("create a native tray window");
+        // Hold the state the way a nested callback would, then deliver messages that read it.
+        TRAY.with(|tray| {
+            let _busy = tray.borrow_mut();
+            unsafe {
+                SendMessageW(window, WM_SETTINGCHANGE, None, None);
+                SendMessageW(window, WM_TIMER, Some(WPARAM(ANIMATION_TIMER)), None);
+                SendMessageW(window, WM_TIMER, Some(WPARAM(BADGE_TIMER)), None);
+                SendMessageW(window, WM_APP + 77, None, None);
+            }
+            set_tooltip("busy");
+            set_animating(true);
+            set_animating(false);
+            report_paused(true);
+            destroy(); // Cannot take the state; must not panic.
+        });
+        assert!(TRAY.with(|tray| tray.borrow().is_some()));
+        destroy();
+        assert!(TRAY.with(|tray| tray.borrow().is_none()));
     }
 
     #[test]
