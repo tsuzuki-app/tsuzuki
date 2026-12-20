@@ -665,11 +665,18 @@ impl Engine {
         let (read, lookup_started) = match preflight {
             Some(PreflightCapture::Ready(snapshot)) => {
                 {
+                    // Preparing reads secrets through the host, which can block on the OS (a
+                    // Keychain prompt on a Mac). The state lock is not held meanwhile, or the
+                    // shell's own thread would wait on it as well.
+                    if self.current(generation).is_none() {
+                        return;
+                    }
+                    // Defer notices about requests that cannot be sent until after the pause.
+                    let prepared = self.prepare(&settings, None, snapshot.clone(), true);
                     let Some(_state) = self.current(generation) else {
                         return;
                     };
-                    // Defer notices about requests that cannot be sent until after the pause.
-                    if let Prepared::Skip = self.prepare(&settings, None, snapshot.clone(), true) {
+                    if let Prepared::Skip = prepared {
                         self.host.prediction_skipped();
                         return;
                     }

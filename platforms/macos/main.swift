@@ -541,6 +541,10 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if TSUZUKI_TRACE_SCREEN_PERMISSION
         NSLog("Tsuzuki screen permission: launch pid=%d", ProcessInfo.processInfo.processIdentifier)
         #endif
+        // Every accessibility read below runs on the main thread, some of them inside the keyboard
+        // tap. Without a limit an unresponsive app holds each call for several seconds and keyboard
+        // input stalls system-wide. The system-wide element's timeout applies to all elements.
+        AXUIElementSetMessagingTimeout(system, 0.5)
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.imagePosition = .imageLeading
         let menu = NSMenu()

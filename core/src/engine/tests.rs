@@ -22,6 +22,8 @@ pub(crate) struct FakeHost {
     pub snapshot: Mutex<Option<InputSnapshot>>,
     pub events: Mutex<Vec<Event>>,
     pub secrets: Mutex<HashMap<String, String>>,
+    /// Runs when the engine asks for a secret, before the answer.
+    pub on_secret_get: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub captures: AtomicUsize,
     retry_preflight: AtomicBool,
     skipped: AtomicUsize,
@@ -105,6 +107,9 @@ impl PlatformHost for FakeHost {
         self.push(Event::Notice(notice));
     }
     fn secret_get(&self, key: String) -> Option<String> {
+        if let Some(hook) = self.on_secret_get.lock().unwrap().as_ref() {
+            hook();
+        }
         self.secrets.lock().unwrap().get(&key).cloned()
     }
     fn secret_set(&self, key: String, value: String) -> Result<(), HostError> {
@@ -802,6 +807,42 @@ async fn trigger_rules_skip_empty_fields_selections_and_text_after_the_caret() {
         assert_eq!(host.skipped.load(Ordering::SeqCst), usize::from(!sent));
         assert_eq!(host.scheduled.load(Ordering::SeqCst), usize::from(sent));
     }
+}
+
+/// Reading a secret can wait on the OS (a Keychain prompt on a Mac), and the shell's own thread
+/// calls `dismiss` and `activity` meanwhile, so the state lock must not be held across it.
+#[tokio::test(start_paused = true)]
+async fn secrets_are_read_without_the_state_lock() {
+    let host = FakeHost::with_text("Hello");
+    let (engine, _directory) = start(
+        local_config("https://example.test/v1"),
+        host.clone(),
+        FakeTransport::answering("x"),
+    );
+    let engine_weak = Arc::downgrade(&engine);
+    let asked = Arc::new(AtomicBool::new(false));
+    let free = Arc::new(AtomicBool::new(false));
+    *host.on_secret_get.lock().unwrap() = Some(Box::new({
+        let (asked, free) = (asked.clone(), free.clone());
+        move || {
+            asked.store(true, Ordering::SeqCst);
+            let Some(engine) = engine_weak.upgrade() else {
+                return;
+            };
+            let (done, finished) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                engine.dismiss();
+                let _ = done.send(());
+            });
+            let answered = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+            free.store(answered, Ordering::SeqCst);
+        }
+    }));
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    settle().await;
+    assert!(asked.load(Ordering::SeqCst));
+    assert!(free.load(Ordering::SeqCst));
 }
 
 #[tokio::test(start_paused = true)]
