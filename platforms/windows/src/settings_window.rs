@@ -137,7 +137,7 @@ struct Open {
 }
 
 thread_local! {
-    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<Rc<Open>>> = const { RefCell::new(None) };
 }
 
 /// The window handle in the form that `wry` wants.
@@ -165,7 +165,7 @@ pub fn open(context: SettingsContext) -> Result<(), String> {
     let window = create_window(&context.title, context.page.size())?;
     match build_web_view(window, context) {
         Ok(open) => {
-            OPEN.with(|slot| *slot.borrow_mut() = Some(open));
+            OPEN.with(|slot| *slot.borrow_mut() = Some(Rc::new(open)));
             let result = present(window);
             if result.is_err() {
                 close();
@@ -296,17 +296,18 @@ fn build_web_view(window: HWND, context: SettingsContext) -> Result<Open, String
 
 /// Hands an answer to the page.
 fn answer(window_id: isize, reply: &str) {
-    OPEN.with(|open| {
-        if let Some(open) = open
-            .borrow()
+    // Keep the WebView and its profile alive, but release the slot borrow before calling COM.
+    let open = OPEN.with(|open| {
+        open.borrow()
             .as_ref()
             .filter(|open| open.window.0 as isize == window_id)
-        {
-            let _ = open
-                .webview
-                .evaluate_script(&format!("window.tsuzukiReply({reply})"));
-        }
+            .cloned()
     });
+    if let Some(open) = open {
+        let _ = open
+            .webview
+            .evaluate_script(&format!("window.tsuzukiReply({reply})"));
+    }
 }
 
 fn serve(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>> {
