@@ -339,15 +339,16 @@ pub fn create(status: TrayStatus, tooltip: &str) -> windows::core::Result<HWND> 
 
 /// Removes the tray icon and destroys the window.
 pub fn destroy() {
-    TRAY.with(|tray| {
-        if let Some(state) = tray.borrow_mut().take() {
-            unsafe {
-                notify(NIM_DELETE, &state);
-                let _ = DestroyIcon(state.icon);
-                let _ = DestroyWindow(state.window);
-            }
+    // DestroyWindow synchronously calls window_proc, which can read TRAY.
+    // Release the RefCell borrow before invoking any Win32 cleanup.
+    let state = TRAY.with(|tray| tray.borrow_mut().take());
+    if let Some(state) = state {
+        unsafe {
+            notify(NIM_DELETE, &state);
+            let _ = DestroyIcon(state.icon);
+            let _ = DestroyWindow(state.window);
         }
-    });
+    }
 }
 
 /// Changes the tooltip. Call on the UI thread.
@@ -587,4 +588,24 @@ unsafe fn read_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
         Some(&mut size),
     );
     (status == ERROR_SUCCESS).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    #[test]
+    fn destroys_the_tray_window_without_holding_its_state_borrow() {
+        let window = create(TrayStatus::Active, "Tsuzuki shutdown test")
+            .expect("create a native tray window");
+        assert!(unsafe { IsWindow(Some(window)) }.as_bool());
+
+        // Destruction dispatches WM_NCDESTROY to the real window proc.
+        destroy();
+
+        assert!(!unsafe { IsWindow(Some(window)) }.as_bool());
+        assert!(TRAY.with(|tray| tray.borrow().is_none()));
+        destroy();
+    }
 }
