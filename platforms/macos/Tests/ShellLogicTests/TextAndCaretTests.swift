@@ -28,6 +28,26 @@ final class TextTests: XCTestCase {
         XCTAssertEqual(valueOffset(text: "a\nb", selection: 2) { XCTFail("read"); return nil }, 2)
     }
 
+    func testCaretLineScanValidatesBounds() throws {
+        XCTAssertEqual(try caretLineScan(start: 3), 3..<1003)
+        XCTAssertThrowsError(try caretLineScan(start: -1))
+        XCTAssertThrowsError(try caretLineScan(start: Int.max))
+    }
+
+    func testCaretLineEndValidatesRanges() throws {
+        XCTAssertEqual(try caretLineEnd(location: 4, length: 2), 6)
+        XCTAssertEqual(try caretLineEnd(location: 4, length: 0), 4)
+        XCTAssertThrowsError(try caretLineEnd(location: -1, length: 1))
+        XCTAssertThrowsError(try caretLineEnd(location: 4, length: -1))
+        XCTAssertThrowsError(try caretLineEnd(location: Int.max, length: 1))
+    }
+
+    func testOffsetLookupPropagatesInvalidCaretMetadata() {
+        XCTAssertThrowsError(try valueOffset(text: "a\n\nb", selection: 2) {
+            throw CaretMetadataError.invalid
+        })
+    }
+
     func testSafariExtraParagraphBreaks() {
         // AXValue "a\n\nb" where selections see "a\nb": the run holds one extra break.
         let text = "a\n\nb"
