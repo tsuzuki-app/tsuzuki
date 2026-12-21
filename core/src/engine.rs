@@ -267,8 +267,7 @@ impl Engine {
         }));
     }
 
-    /// Inserts the shown suggestion through the shell and returns it, or None when no
-    /// suggestion is shown.
+    /// Returns the suggestion only when the shell reports that it inserted it.
     pub fn accept(&self) -> Option<Insertion> {
         let mut state = self.lock();
         let text = state.suggestion.take()?;
@@ -277,6 +276,7 @@ impl Engine {
         let insertion = Insertion { text };
         if let InsertResult::Failed { message } = self.host.insert(insertion.clone()) {
             self.host.notify(Notice::RequestFailed { message });
+            return None;
         }
         Some(insertion)
     }

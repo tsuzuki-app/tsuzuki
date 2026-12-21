@@ -26,6 +26,7 @@ pub(crate) struct FakeHost {
     pub on_secret_get: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub captures: AtomicUsize,
     retry_preflight: AtomicBool,
+    reject_insert: AtomicBool,
     skipped: AtomicUsize,
     scheduled: AtomicUsize,
 }
@@ -86,6 +87,11 @@ impl PlatformHost for FakeHost {
     }
     fn insert(&self, insertion: Insertion) -> InsertResult {
         self.push(Event::Insert(insertion.text));
+        if self.reject_insert.load(Ordering::SeqCst) {
+            return InsertResult::Failed {
+                message: "The field refused the text.".into(),
+            };
+        }
         InsertResult::Inserted
     }
     fn prediction_scheduled(&self) {
@@ -523,6 +529,35 @@ async fn accept_inserts_the_suggestion_once() {
             Event::Suggestion(" world".into()),
             Event::Hide,
             Event::Insert(" world".into())
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_insertion_is_not_reported_as_accepted() {
+    let host = FakeHost::with_text("Hello");
+    host.reject_insert.store(true, Ordering::SeqCst);
+    let (engine, _directory) = start(
+        local_config(LOCAL),
+        host.clone(),
+        FakeTransport::answering(" world"),
+    );
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    advance_ms(500).await;
+    settle().await;
+    assert_eq!(engine.accept(), None);
+    assert_eq!(engine.accept(), None);
+    assert_eq!(
+        host.events(),
+        [
+            Event::Pending,
+            Event::Suggestion(" world".into()),
+            Event::Hide,
+            Event::Insert(" world".into()),
+            Event::Notice(Notice::RequestFailed {
+                message: "The field refused the text.".into(),
+            }),
         ]
     );
 }

@@ -835,28 +835,15 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A caret at the end of a block cannot be told from the start of the next block (or an empty
     /// line), because both have the same offset; that case is reported as ambiguous.
     private func leafBounds(_ element: AXUIElement, offset: Int) -> LeafResult {
-        guard let value = (attribute(element, kAXValueAttribute) as? String)?.utf16.map({ $0 }) else {
-            return .none
-        }
-        // Each leaf records its parent's visit number and its index there, so that two leaves that
-        // are neighbours in the same parent can be told from leaves with another node between them.
-        var leaves: [(element: AXUIElement, parent: Int, index: Int)] = []
-        var visited = 0
-        func collect(_ node: AXUIElement) {
-            visited += 1
-            let id = visited
-            let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            for (index, child) in children.enumerated() {
-                guard leaves.count < 500 else { return }
-                let role = attribute(child, kAXRoleAttribute) as? String
-                if role == kAXStaticTextRole || role == "AXListMarker" {
-                    leaves.append((child, id, index))
-                } else {
-                    collect(child)
-                }
-            }
-        }
-        collect(element)
+        let deadline = DispatchTime.now() + .milliseconds(75)
+        let budget = CaretTraversalBudget(hasTime: { DispatchTime.now() < deadline })
+        guard let value = (attribute(element, kAXValueAttribute) as? String)?.utf16.map({ $0 }),
+              let leaves = boundedCaretLeaves(element, budget: budget, children: {
+                  attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? []
+              }, isLeaf: {
+                  let role = attribute($0, kAXRoleAttribute) as? String
+                  return role == kAXStaticTextRole || role == "AXListMarker"
+              }) else { return .none }
 
         var cursor = 0   // position in AXValue
         var start = 0    // position in AXSelectedTextRange space
@@ -865,12 +852,14 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var boundaryAfterTarget = false
         var leafAfterTarget = false
         for (leaf, parent, index) in leaves {
+            guard budget.hasTime() else { return .none }
             guard let text = (attribute(leaf, kAXValueAttribute) as? String)?.utf16.map({ $0 }),
                   !text.isEmpty else { continue }
             var found = -1
             var i = cursor
-            while i + text.count <= value.count {
-                if Array(value[i..<i + text.count]) == text { found = i; break }
+            while text.count <= value.count - i {
+                guard budget.hasTime() else { return .none }
+                if value[i..<i + text.count].elementsEqual(text) { found = i; break }
                 if value[i] != 0x0A { break }
                 i += 1
             }
@@ -892,13 +881,14 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cursor = found + text.count
             previous = (parent, index)
         }
-        guard let target else { return .none }
+        guard let target, budget.hasTime() else { return .none }
         // AXValue holds a newline after the target's last character that AXSelectedTextRange skips:
         // the caret sits on a block boundary (this also covers a trailing empty line).
         let trailingBoundary = !leafAfterTarget && value[target.valueEnd...].contains(0x0A)
         if target.atEnd, boundaryAfterTarget || trailingBoundary { return .ambiguous }
         var local = CFRange(location: target.local, length: 1)
-        guard let rect = bounds(target.leaf, &local), usable(rect) else { return .none }
+        guard budget.hasTime(), let rect = bounds(target.leaf, &local),
+              budget.hasTime(), usable(rect) else { return .none }
         return .rect(rect)
     }
 
@@ -1308,9 +1298,11 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let source = CGEventSource(stateID: .hidSystemState)
         let units = Array(text.utf16)
         guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return false }
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
-            else { return false }
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+        else { return false }
+        // A failed allocation must not post half a key press before returning Tab to the app.
+        for event in [down, up] {
             event.flags = []
             event.setIntegerValueField(.eventSourceUserData, value: typedTextMarker)
             units.withUnsafeBufferPointer {

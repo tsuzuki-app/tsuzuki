@@ -542,8 +542,7 @@ impl Engine {
         self.inner.activity(kind.into());
     }
 
-    /// Inserts the shown suggestion through the host and returns its text, or None when no
-    /// suggestion is shown.
+    /// Returns the suggestion text only when the shell reports successful insertion.
     pub fn accept(&self) -> Option<String> {
         self.inner.accept().map(|insertion| insertion.text)
     }

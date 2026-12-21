@@ -23,6 +23,45 @@ enum AXName {
     static let scrollBar = "AXScrollBar"
 }
 
+// MARK: - Bounded caret fallback
+
+/// Limits work between accessibility calls. An already-running call is still bounded by
+/// the system's AX messaging timeout, not by this deadline.
+struct CaretTraversalBudget {
+    var maxNodes = 1_024
+    var maxDepth = 48
+    var maxLeaves = 500
+    let hasTime: () -> Bool
+}
+
+/// Records leaves in document order and keeps each leaf's original sibling index. Never
+/// return a partial traversal: caret offsets and block boundaries depend on the whole tree.
+func boundedCaretLeaves<Node>(_ root: Node, budget: CaretTraversalBudget,
+                              children: (Node) -> [Node], isLeaf: (Node) -> Bool)
+    -> [(node: Node, parent: Int, index: Int)]? {
+    var visited = 1 // The root needs a children read even though it is not classified.
+    var leaves: [(node: Node, parent: Int, index: Int)] = []
+    func collect(_ node: Node, id: Int, depth: Int) -> Bool {
+        guard budget.hasTime() else { return false }
+        let nodes = children(node)
+        for (index, child) in nodes.enumerated() {
+            guard depth < budget.maxDepth, visited < budget.maxNodes, budget.hasTime()
+            else { return false }
+            visited += 1
+            let childID = visited
+            if isLeaf(child) {
+                guard leaves.count < budget.maxLeaves else { return false }
+                leaves.append((child, id, index))
+            } else if !collect(child, id: childID, depth: depth + 1) {
+                return false
+            }
+        }
+        return budget.hasTime()
+    }
+    guard budget.maxNodes > 0, collect(root, id: 1, depth: 0) else { return nil }
+    return leaves
+}
+
 // MARK: - Which field is completed
 
 /// The least width of a single-line field outside a web page that is completed, in points.
