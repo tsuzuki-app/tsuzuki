@@ -22,8 +22,11 @@ pub(crate) struct FakeHost {
     pub snapshot: Mutex<Option<InputSnapshot>>,
     pub events: Mutex<Vec<Event>>,
     pub secrets: Mutex<HashMap<String, String>>,
+    /// Runs when the engine asks for a secret, before the answer.
+    pub on_secret_get: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub captures: AtomicUsize,
     retry_preflight: AtomicBool,
+    reject_insert: AtomicBool,
     skipped: AtomicUsize,
     scheduled: AtomicUsize,
 }
@@ -84,6 +87,11 @@ impl PlatformHost for FakeHost {
     }
     fn insert(&self, insertion: Insertion) -> InsertResult {
         self.push(Event::Insert(insertion.text));
+        if self.reject_insert.load(Ordering::SeqCst) {
+            return InsertResult::Failed {
+                message: "The field refused the text.".into(),
+            };
+        }
         InsertResult::Inserted
     }
     fn prediction_scheduled(&self) {
@@ -105,6 +113,9 @@ impl PlatformHost for FakeHost {
         self.push(Event::Notice(notice));
     }
     fn secret_get(&self, key: String) -> Option<String> {
+        if let Some(hook) = self.on_secret_get.lock().unwrap().as_ref() {
+            hook();
+        }
         self.secrets.lock().unwrap().get(&key).cloned()
     }
     fn secret_set(&self, key: String, value: String) -> Result<(), HostError> {
@@ -523,6 +534,35 @@ async fn accept_inserts_the_suggestion_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn failed_insertion_is_not_reported_as_accepted() {
+    let host = FakeHost::with_text("Hello");
+    host.reject_insert.store(true, Ordering::SeqCst);
+    let (engine, _directory) = start(
+        local_config(LOCAL),
+        host.clone(),
+        FakeTransport::answering(" world"),
+    );
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    advance_ms(500).await;
+    settle().await;
+    assert_eq!(engine.accept(), None);
+    assert_eq!(engine.accept(), None);
+    assert_eq!(
+        host.events(),
+        [
+            Event::Pending,
+            Event::Suggestion(" world".into()),
+            Event::Hide,
+            Event::Insert(" world".into()),
+            Event::Notice(Notice::RequestFailed {
+                message: "The field refused the text.".into(),
+            }),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn dismiss_hides_the_suggestion() {
     let host = FakeHost::with_text("Hello");
     let (engine, _directory) = start(
@@ -802,6 +842,58 @@ async fn trigger_rules_skip_empty_fields_selections_and_text_after_the_caret() {
         assert_eq!(host.skipped.load(Ordering::SeqCst), usize::from(!sent));
         assert_eq!(host.scheduled.load(Ordering::SeqCst), usize::from(sent));
     }
+}
+
+/// Reading a secret can wait on the OS (a Keychain prompt on a Mac), and the shell's own thread
+/// calls `dismiss` and `activity` meanwhile, so the state lock must not be held across it.
+#[tokio::test(start_paused = true)]
+async fn secrets_are_read_without_the_state_lock() {
+    let host = FakeHost::with_text("Hello");
+    let transport = FakeTransport::answering("x");
+    let (engine, _directory) = start(
+        local_config("https://example.test/v1"),
+        host.clone(),
+        transport.clone(),
+    );
+    let engine_weak = Arc::downgrade(&engine);
+    let asked = Arc::new(AtomicBool::new(false));
+    let free = Arc::new(AtomicBool::new(false));
+    *host.on_secret_get.lock().unwrap() = Some(Box::new({
+        let (asked, free) = (asked.clone(), free.clone());
+        move || {
+            asked.store(true, Ordering::SeqCst);
+            let Some(engine) = engine_weak.upgrade() else {
+                return;
+            };
+            let (done, finished) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                engine.dismiss();
+                let _ = done.send(());
+            });
+            let answered = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+            free.store(answered, Ordering::SeqCst);
+        }
+    }));
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    settle().await;
+    assert!(asked.load(Ordering::SeqCst));
+    assert!(free.load(Ordering::SeqCst));
+    assert!(
+        host.notices().is_empty(),
+        "the cancelled preflight must not notify"
+    );
+    assert!(
+        transport.sent().is_empty(),
+        "the cancelled preflight must not send"
+    );
+
+    *host.on_secret_get.lock().unwrap() = None;
+    engine.activity(ActivityKind::Input);
+    advance_ms(1000).await;
+    settle().await;
+    assert_eq!(host.notices(), vec![Notice::ApiKeyMissing]);
+    assert!(transport.sent().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

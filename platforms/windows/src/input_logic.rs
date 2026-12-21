@@ -412,7 +412,7 @@ fn handle(target: &dyn Target, action: Action, trace: bool) {
                 // activity, so start the wait for the next prediction here.
                 target.activity(ActivityKind::Input);
             } else if trace {
-                log::trace!(target: TRACE_TARGET, "accept found no suggestion");
+                log::trace!(target: TRACE_TARGET, "accept did not insert a suggestion");
             }
         }
         Action::Dismiss => {
