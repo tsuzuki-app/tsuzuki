@@ -4,6 +4,7 @@
 pub mod dataset;
 pub mod report;
 pub mod run;
+pub mod saved_auth;
 pub mod score;
 
 use std::path::{Path, PathBuf};

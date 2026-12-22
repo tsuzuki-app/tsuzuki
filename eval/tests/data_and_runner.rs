@@ -79,7 +79,9 @@ fn config(base_url: &str) -> RunConfig {
         provider: "openai".into(),
         model: Some("fixture".into()),
         base_url: Some(base_url.into()),
+        system_prompt: None,
         api_key: None,
+        saved_auth: false,
         timeout: Duration::from_secs(20),
     }
 }
@@ -111,6 +113,11 @@ fn a_candidate_is_scored_and_the_request_carries_the_text() {
         Some("いくつか確認させてください。")
     );
     assert!(result.score.answered);
+    assert_eq!(result.score.candidate_chars, Some(14));
+    assert_eq!(
+        serde_json::to_value(&result).unwrap()["score"]["candidate_chars"],
+        14
+    );
     assert_eq!(result.score.language_ok, Some(true));
     assert_eq!(result.score.clean, Some(true));
     assert!(result.score.similarity.unwrap() > 0.2);
@@ -150,6 +157,7 @@ fn a_reply_with_no_candidate_is_reported_not_scored() {
     let result = run_case(&runtime, &config(&api.base_url), Language::German, &case).unwrap();
     assert_eq!(result.candidate, None);
     assert!(!result.score.answered);
+    assert_eq!(result.score.candidate_chars, None);
     assert!(
         result.notices.contains(&"NoCandidate".to_owned()),
         "{:?}",
@@ -173,4 +181,21 @@ The next section looks at costs."
     let sent = api.requests()[0].json().to_string();
     assert!(sent.contains("I write in a formal tone."), "{sent}");
     assert!(sent.contains("The next section looks at costs."), "{sent}");
+}
+
+#[test]
+fn custom_system_prompt_is_used_by_the_real_engine() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let api = runtime
+        .block_on(MockApi::start(Scenario::text(" ok")))
+        .unwrap();
+    let mut config = config(&api.base_url);
+    config.system_prompt = Some("Custom evaluation prompt.".into());
+    let case = case(Language::English, "chat");
+    let result = run_case(&runtime, &config, Language::English, &case).unwrap();
+    assert!(result.score.answered);
+    assert_eq!(
+        api.requests()[0].json()["messages"][0]["content"],
+        "Custom evaluation prompt."
+    );
 }

@@ -20,8 +20,10 @@ pub mod sites;
 pub mod status;
 mod text;
 
+pub use chatgpt::CREDENTIALS_KEY as CHATGPT_CREDENTIALS_KEY;
 pub use engine::{
-    BoxFuture, Engine, LoginHandle, SettingsPatch, Transport, TsuzukiError, CONTENT_LOG_TARGET,
+    BoxFuture, Engine, LoginHandle, SettingsPatch, SignInSession, Transport, TsuzukiError,
+    CONTENT_LOG_TARGET,
 };
 pub use host::{
     ActivityKind, Anchor, HostError, InputSnapshot, InsertResult, Insertion, Notice, OcrLine,

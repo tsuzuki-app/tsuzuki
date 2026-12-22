@@ -10,6 +10,9 @@ use unicode_normalization::UnicodeNormalization;
 pub struct Score {
     /// The model gave a candidate.
     pub answered: bool,
+    /// Length of the displayed candidate in Unicode scalar values, including whitespace.
+    /// None when no candidate was returned.
+    pub candidate_chars: Option<usize>,
     /// The candidate is written in the language of the case. None without a candidate.
     pub language_ok: Option<bool>,
     /// The candidate neither repeats the end of the text before the caret or the start of the text
@@ -145,6 +148,7 @@ pub fn score(case: &Case, language: Language, candidate: Option<&str>) -> Score 
     };
     Score {
         answered: true,
+        candidate_chars: Some(candidate.chars().count()),
         language_ok: Some(is_language(candidate, language)),
         clean: Some(!forbidden && !echoes(candidate, &case.before, &case.after)),
         similarity: best(dice),
@@ -166,6 +170,20 @@ mod tests {
             memory: None,
             forbid: forbid.iter().map(|text| (*text).into()).collect(),
         }
+    }
+
+    #[test]
+    fn counts_candidate_characters_not_utf8_bytes() {
+        let case = case("", "", &[], &[]);
+        assert_eq!(
+            score(&case, Language::Japanese, Some("次の 文。")).candidate_chars,
+            Some(5)
+        );
+        assert_eq!(
+            score(&case, Language::English, Some("Hi!")).candidate_chars,
+            Some(3)
+        );
+        assert_eq!(score(&case, Language::English, None).candidate_chars, None);
     }
 
     #[test]
