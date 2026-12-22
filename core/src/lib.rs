@@ -37,4 +37,6 @@ pub use presets::{service_presets, ServicePreset};
 pub use provider::{api_endpoint, models_endpoint, Provider};
 pub use request::{default_system_prompt, memory_limit_utf16};
 pub use settings::{process_env, AppPaths, ConfigFile, Endpoint, Options, Settings};
-pub use text::{has_editor_text, inline_space};
+pub use text::{
+    estimate_suggestion_budget, has_editor_text, inline_space, suggestion_budget_sample,
+};

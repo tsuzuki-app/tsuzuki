@@ -78,6 +78,8 @@ pub fn default_system_prompt() -> String {
 struct PredictionInput<'a> {
     local_datetime: &'a Value,
     after_cursor: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggested_max_chars: Option<u32>,
     before_cursor: &'a str,
 }
 
@@ -121,6 +123,11 @@ pub(crate) fn build_prediction(args: &Value) -> Result<Value, String> {
     let input_json = PredictionInput {
         local_datetime: &local_datetime,
         after_cursor: &following,
+        suggested_max_chars: args
+            .get("suggested_max_chars")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0),
         before_cursor: &context,
     };
     let logged_input = if args
@@ -270,6 +277,29 @@ pub(crate) fn without_window_image(provider: Provider, body: &str) -> Option<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_display_budget_is_sent_as_context() {
+        for budget in [json!(42), Value::Null, json!(0)] {
+            let built = build_prediction(&json!({
+                "context": "Hello",
+                "model": "fixture",
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1/chat/completions",
+                "suggested_max_chars": budget
+            }))
+            .unwrap();
+            let body: Value = serde_json::from_str(built["body"].as_str().unwrap()).unwrap();
+            let input: Value =
+                serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+            if budget == json!(42) {
+                assert_eq!(input["suggested_max_chars"], 42);
+            } else {
+                assert!(input.get("suggested_max_chars").is_none());
+            }
+            assert_eq!(input["before_cursor"], "Hello");
+        }
+    }
 
     #[test]
     fn builds_provider_specific_requests() {

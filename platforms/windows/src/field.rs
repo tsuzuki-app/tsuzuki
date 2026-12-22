@@ -1531,6 +1531,7 @@ fn captured(
             } else {
                 TextDirection::LeftToRight
             },
+            suggested_max_chars: None,
             image: None,
         },
         extras: CaptureExtras {

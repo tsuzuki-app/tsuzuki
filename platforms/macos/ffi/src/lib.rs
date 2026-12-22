@@ -58,6 +58,7 @@ pub struct InputSnapshot {
     pub has_selection: bool,
     pub caret: Rect,
     pub direction: TextDirection,
+    pub suggested_max_chars: Option<u32>,
     pub image: Option<WindowImage>,
 }
 
@@ -336,6 +337,7 @@ impl core::PlatformHost for HostAdapter {
             has_selection: s.has_selection,
             caret: s.caret.into(),
             direction: s.direction.into(),
+            suggested_max_chars: s.suggested_max_chars,
             image: s.image.map(|image| core::WindowImage {
                 jpeg: image.jpeg,
                 ocr: image.ocr.map(|lines| {
@@ -806,4 +808,14 @@ mod locale_tests {
         assert!(text("signInRequired").contains("メニューバー"));
         assert_eq!(text("pause"), "補完を一時停止");
     }
+}
+
+#[uniffi::export]
+pub fn suggestion_budget_sample(before: String) -> String {
+    core::suggestion_budget_sample(&before).into()
+}
+
+#[uniffi::export]
+pub fn estimate_suggestion_budget(width: f64, sample_width: f64, sample_chars: u32) -> Option<u32> {
+    core::estimate_suggestion_budget(width, sample_width, sample_chars)
 }

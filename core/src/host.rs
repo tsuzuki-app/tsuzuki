@@ -61,6 +61,8 @@ pub struct InputSnapshot {
     pub has_selection: bool,
     pub caret: Rect,
     pub direction: TextDirection,
+    /// Approximate visible character capacity, when the platform can estimate it.
+    pub suggested_max_chars: Option<u32>,
     pub image: Option<WindowImage>,
 }
 

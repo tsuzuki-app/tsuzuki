@@ -167,6 +167,10 @@ impl WindowsHost {
                 snapshot = updated.snapshot;
             }
         }
+        if want_image && snapshot.direction == tsuzuki_core::TextDirection::LeftToRight {
+            snapshot.suggested_max_chars =
+                overlay::suggestion_budget(snapshot.caret, &snapshot.before, &extras);
+        }
         let mut capture = self.lock_extras();
         if !capture_is_current(&self.gate, context, extras.window) {
             log::trace!(target: NATIVE, "input context invalidated before capture completed");

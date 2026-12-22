@@ -1012,6 +1012,7 @@ impl Engine {
         let built = match build_prediction(&json!({
             "context": snapshot.before,
             "following": snapshot.after,
+            "suggested_max_chars": snapshot.suggested_max_chars,
             "memory": memory,
             "window_image": image,
             "model": settings.model,
