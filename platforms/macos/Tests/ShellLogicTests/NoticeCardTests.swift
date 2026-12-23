@@ -54,4 +54,28 @@ final class NoticeCardTests: XCTestCase {
         let origin = NoticeCard.origin(visibleFrame: visible, size: CGSize(width: 300, height: 70), anchor: nil)
         XCTAssertEqual(origin, CGPoint(x: 1128, y: 798))
     }
+    func testInvalidStatusItemGeometryFallsBackInsteadOfLowerLeft() {
+        let visible = CGRect(x: 0, y: 80, width: 1440, height: 800)
+        let size = CGSize(width: 300, height: 70)
+        for anchor in [
+            CGRect.zero,
+            CGRect(x: 0, y: 0, width: 40, height: 24),
+            CGRect(x: 100, y: 300, width: 40, height: 24),
+            CGRect(x: -400, y: 880, width: 40, height: 24),
+            CGRect(x: 100, y: 3000, width: 40, height: 24),
+            CGRect.null, CGRect.infinite
+        ] {
+            XCTAssertFalse(NoticeCard.isMenuBarAnchor(anchor, visibleFrame: visible))
+            XCTAssertEqual(NoticeCard.origin(visibleFrame: visible, size: size, anchor: anchor),
+                           CGPoint(x: 1128, y: 798))
+        }
+    }
+
+    func testFullScreenMenuBarCanOverlapVisibleFrame() {
+        let visible = CGRect(x: -1440, y: -840, width: 1440, height: 900)
+        let anchor = CGRect(x: -200, y: 30, width: 40, height: 30)
+        XCTAssertTrue(NoticeCard.isMenuBarAnchor(anchor, visibleFrame: visible))
+        XCTAssertEqual(NoticeCard.origin(visibleFrame: visible, size: CGSize(width: 300, height: 70), anchor: anchor),
+                       CGPoint(x: -330, y: -52))
+    }
 }
