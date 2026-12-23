@@ -196,7 +196,7 @@ pub(crate) struct ChatGptSession {
     client: reqwest::Client,
     endpoints: Mutex<Endpoints>,
     /// Held while a token is renewed, so that renewals happen one at a time.
-    token: tokio::sync::Mutex<Option<CachedToken>>,
+    token: Arc<tokio::sync::Mutex<Option<CachedToken>>>,
 }
 
 impl ChatGptSession {
@@ -212,7 +212,7 @@ impl ChatGptSession {
             host,
             client,
             endpoints: Mutex::new(Endpoints::official()),
-            token: tokio::sync::Mutex::new(None),
+            token: Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
@@ -244,13 +244,30 @@ impl ChatGptSession {
 
     /// An access token that is valid now. `rejected` is a token that the API just refused: it is
     /// not returned again, and a new one is fetched even if it looks valid.
-    pub async fn access_token(&self, rejected: Option<&str>) -> Result<String, AuthError> {
-        let mut cache = self.token.lock().await;
+    pub async fn access_token(
+        self: &Arc<Self>,
+        rejected: Option<&str>,
+    ) -> Result<String, AuthError> {
+        let cache = self.token.clone().lock_owned().await;
         if let Some(cached) = cache.as_ref() {
             if cached.is_fresh() && rejected != Some(cached.value.as_str()) {
                 return Ok(cached.value.clone());
             }
         }
+        // Once a refresh starts, the server may consume the old refresh token even if the
+        // prediction waiting for it is cancelled. Move the lock into a separate task so
+        // dropping that prediction cannot lose the replacement credentials. Waiters that
+        // are cancelled before acquiring the lock do not start a refresh at all.
+        let session = self.clone();
+        tokio::spawn(async move { session.refresh_token(cache).await })
+            .await
+            .map_err(|_| AuthError::Failed("The sign-in renewal was interrupted.".into()))?
+    }
+
+    async fn refresh_token(
+        &self,
+        mut cache: tokio::sync::OwnedMutexGuard<Option<CachedToken>>,
+    ) -> Result<String, AuthError> {
         let credentials = load_credentials(self.host.as_ref()).ok_or(AuthError::SignedOut)?;
         let endpoints = self.endpoints();
         let form = [
@@ -344,6 +361,9 @@ impl ChatGptSession {
             &login.nonce,
             now_unix(),
         )?;
+        // Commit the credentials and cache together, after any in-flight renewal.
+        // Otherwise that renewal could overwrite this new sign-in.
+        let mut cache = self.token.lock().await;
         save_credentials(
             self.host.as_ref(),
             &Credentials {
@@ -351,7 +371,7 @@ impl ChatGptSession {
                 refresh_token,
             },
         )?;
-        *self.token.lock().await = Some(tokens.cached());
+        *cache = Some(tokens.cached());
         Ok(())
     }
 
@@ -834,6 +854,14 @@ pub(crate) mod tests {
     pub(crate) struct Reply {
         status: u16,
         body: String,
+        gate: Option<Arc<tokio::sync::Notify>>,
+    }
+
+    impl Reply {
+        pub(crate) fn gated(mut self, gate: Arc<tokio::sync::Notify>) -> Self {
+            self.gate = Some(gate);
+            self
+        }
     }
 
     /// A local service that answers by request path, in order (the last answer repeats), and
@@ -880,9 +908,13 @@ pub(crate) mod tests {
                             None => Reply {
                                 status: 404,
                                 body: "{}".into(),
+                                gate: None,
                             },
                         }
                     };
+                    if let Some(gate) = &reply.gate {
+                        gate.notified().await;
+                    }
                     let text = format!(
                         "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         reply.status,
@@ -942,6 +974,7 @@ pub(crate) mod tests {
         Reply {
             status: 200,
             body: body.to_string(),
+            gate: None,
         }
     }
 
@@ -949,6 +982,7 @@ pub(crate) mod tests {
         Reply {
             status,
             body: body.to_string(),
+            gate: None,
         }
     }
 
@@ -1320,6 +1354,90 @@ pub(crate) mod tests {
         assert_eq!(
             load_credentials(host.as_ref()).unwrap().refresh_token,
             "rt-new"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_refresh_waiter_does_not_lose_a_rotated_token() {
+        let mock = service().await;
+        let (session, host) = session(&mock);
+        sign_in(host.as_ref());
+        let gate = Arc::new(tokio::sync::Notify::new());
+        mock.set(
+            "/token",
+            vec![
+                ok(json!({"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600}))
+                    .gated(gate.clone()),
+                failure(400, json!({"error": "invalid_grant"})),
+            ],
+        );
+        let waiter = tokio::spawn({
+            let session = session.clone();
+            async move { session.access_token(None).await }
+        });
+        // The server has consumed the old token, but has not returned the new one yet.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while mock.to("/token").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        gate.notify_one();
+
+        // A later prediction must receive the new token, not retry the consumed one.
+        assert_eq!(session.access_token(None).await.unwrap(), "at-new");
+        assert_eq!(mock.to("/token").len(), 1);
+        assert_eq!(
+            load_credentials(host.as_ref()).unwrap().refresh_token,
+            "rt-new"
+        );
+    }
+
+    #[tokio::test]
+    async fn signing_out_during_a_detached_refresh_revokes_the_new_token() {
+        let mock = service().await;
+        let (session, host) = session(&mock);
+        sign_in(host.as_ref());
+        let gate = Arc::new(tokio::sync::Notify::new());
+        mock.set(
+            "/token",
+            vec![ok(
+                json!({"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600}),
+            )
+            .gated(gate.clone())],
+        );
+        let waiter = tokio::spawn({
+            let session = session.clone();
+            async move { session.access_token(None).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while mock.to("/token").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+
+        let disconnect = session.disconnect();
+        tokio::pin!(disconnect);
+        // Disconnect must wait for the new token, rather than revoking the old one.
+        tokio::select! {
+            biased;
+            _ = &mut disconnect => panic!("sign-out raced the refresh"),
+            _ = tokio::task::yield_now() => {}
+        }
+        gate.notify_one();
+        assert!(disconnect.await.unwrap());
+        assert_eq!(body_of(&mock.to("/revoke")[0])["token"], "rt-new");
+        assert!(!session.is_connected());
+        assert_eq!(
+            session.access_token(None).await.unwrap_err(),
+            AuthError::SignedOut
         );
     }
 
