@@ -174,6 +174,22 @@ pub struct Engine {
     last_limit_notice: Mutex<Option<(Notice, tokio::time::Instant)>>,
 }
 
+/// An opaque ChatGPT sign-in session. Tokens are obtained and rotated by the core, never
+/// exposed to callers. Share it only between engines using the same secret store.
+pub struct SignInSession {
+    inner: Arc<ChatGptSession>,
+}
+
+impl SignInSession {
+    pub fn new(host: Arc<dyn PlatformHost>) -> Result<Self, TsuzukiError> {
+        let inner =
+            ChatGptSession::new(host).map_err(|message| TsuzukiError::Startup { message })?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+}
+
 impl Engine {
     /// Starts an engine with its own runtime and the real HTTP transport.
     pub fn new(paths: AppPaths, host: Arc<dyn PlatformHost>) -> Result<Arc<Self>, TsuzukiError> {
@@ -203,6 +219,19 @@ impl Engine {
         transport: Arc<dyn Transport>,
         runtime: tokio::runtime::Handle,
     ) -> Result<Arc<Self>, TsuzukiError> {
+        let sign_in = SignInSession::new(host.clone())?;
+        Self::with_transport_and_sign_in(paths, host, transport, runtime, &sign_in)
+    }
+
+    /// Starts an isolated engine while sharing a sign-in session with other engines that use
+    /// the same secret store. This lets sequential evaluation cases reuse the access token.
+    pub fn with_transport_and_sign_in(
+        paths: AppPaths,
+        host: Arc<dyn PlatformHost>,
+        transport: Arc<dyn Transport>,
+        runtime: tokio::runtime::Handle,
+        sign_in: &SignInSession,
+    ) -> Result<Arc<Self>, TsuzukiError> {
         let settings = load_settings(&paths)?;
         let (memory, memory_notice) = load_memory(&paths);
         let image_support = ImageSupport::load(&paths);
@@ -211,10 +240,7 @@ impl Engine {
             settings.provider.name(),
             settings.model
         );
-        let chatgpt = Arc::new(
-            ChatGptSession::new(host.clone())
-                .map_err(|message| TsuzukiError::Startup { message })?,
-        );
+        let chatgpt = sign_in.inner.clone();
         let engine: Arc<Engine> = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             host,
@@ -1012,6 +1038,7 @@ impl Engine {
         let built = match build_prediction(&json!({
             "context": snapshot.before,
             "following": snapshot.after,
+            "suggested_max_chars": snapshot.suggested_max_chars,
             "memory": memory,
             "window_image": image,
             "model": settings.model,

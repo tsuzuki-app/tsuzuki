@@ -1452,6 +1452,46 @@ mod chatgpt {
         settle().await;
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn isolated_engines_share_one_chatgpt_token_refresh() {
+        let mock = service().await;
+        mock.set("/token", vec![ok(json!({"access_token":"at-shared", "refresh_token":"rt-rotated", "expires_in":3600}))]);
+        let secret_host = signed_in_host();
+        let sign_in = SignInSession::new(secret_host.clone()).unwrap();
+        sign_in.inner.set_endpoints(mock.endpoints());
+        for _ in 0..2 {
+            let host = FakeHost::with_text("Hello");
+            let transport = FakeTransport::answering(" world");
+            let directory = tempfile::tempdir().unwrap();
+            let paths = AppPaths {
+                config_dir: directory.path().join("config"),
+                data_dir: directory.path().join("data"),
+            };
+            config(true).save(&paths.config_file()).unwrap();
+            let engine = Engine::with_transport_and_sign_in(
+                paths,
+                host.clone(),
+                transport.clone(),
+                tokio::runtime::Handle::current(),
+                &sign_in,
+            )
+            .unwrap();
+            engine.activity(ActivityKind::Input);
+            wait_for_events(&host, |events| {
+                events.contains(&Event::Suggestion(" world".into()))
+            })
+            .await;
+            assert_eq!(transport.sent()[0].api_key.as_deref(), Some("at-shared"));
+        }
+        assert_eq!(mock.to("/token").len(), 1);
+        assert!(secret_host
+            .secrets
+            .lock()
+            .unwrap()
+            .values()
+            .any(|value| value.contains("rt-rotated")));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn nothing_is_sent_without_the_consent_and_a_sign_in() {
         // Signed in, but the user never agreed to background predictions.

@@ -3067,13 +3067,16 @@ dependencies = [
 name = "tsuzuki-eval"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "mock-api",
+ "security-framework",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tsuzuki-core",
  "unicode-normalization",
+ "windows",
 ]
 
 [[package]]

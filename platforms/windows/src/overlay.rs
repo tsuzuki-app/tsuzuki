@@ -269,6 +269,40 @@ pub fn show_pending(anchor: Anchor, extras: Option<&CaptureExtras>) -> bool {
     })
 }
 
+/// Best-effort visible text capacity using the same font and geometry as the overlay.
+pub fn suggestion_budget(caret: Rect, before: &str, extras: &CaptureExtras) -> Option<u32> {
+    if extras.field_right <= 0 && caret.x >= 0 {
+        return None;
+    }
+    let caret = insertion_point(caret);
+    let text_line = extras
+        .font
+        .reference_line
+        .map_or(caret, |(y, height)| Rect { y, height, ..caret });
+    let placement =
+        place(text_line, Some(extras), true).or_else(|| place(caret, Some(extras), true))?;
+    let (font, _) = candidate_font(
+        &extras.font,
+        caret.height,
+        Smoothing::Aliased,
+        placement.dpi,
+    )?;
+    let sample = tsuzuki_core::suggestion_budget_sample(before);
+    let sample_width = measure_line(&font, sample).0;
+    let top = text_top_inset(placement.caret.height, font.line_height);
+    let width = wrap_metrics(placement, Some(extras), &font, top).map_or(
+        f64::from(placement.room.width),
+        |(_, _, width, _, max_lines, _)| {
+            f64::from(placement.room.width) + f64::from(width) * f64::from(max_lines - 1)
+        },
+    );
+    tsuzuki_core::estimate_suggestion_budget(
+        width,
+        f64::from(sample_width),
+        sample.chars().count() as u32,
+    )
+}
+
 /// Shows the candidate at the caret, replacing the pending dots. Returns false (and hides
 /// everything) when there is no room at the caret or the text cannot be drawn.
 pub fn show_suggestion(anchor: Anchor, text: &str, extras: Option<&CaptureExtras>) -> bool {
@@ -395,15 +429,12 @@ pub fn show_suggestion(anchor: Anchor, text: &str, extras: Option<&CaptureExtras
     })
 }
 
-fn wrapped_frame(
+fn wrap_metrics(
     placement: Placement,
     extras: Option<&CaptureExtras>,
-    text: &str,
     font: &Font,
-    color: u32,
     top: i32,
-    measure: impl Fn(&str) -> i32,
-) -> Option<(Rect, Frame, i32)> {
+) -> Option<(i32, i32, i32, i32, i32, i32)> {
     let (extras, wrap) = extras.and_then(|e| e.wrap_area.map(|area| (e, area)))?;
     let x = wrap.left.max(placement.work.left);
     let y = placement.caret.y;
@@ -422,6 +453,19 @@ fn wrapped_frame(
     }
     // A large document can expose many empty rows; keep the overlay itself small.
     let max_lines = (1 + (available - line_size) / advance).min(8);
+    Some((x, y, width, advance, max_lines, line_size))
+}
+
+fn wrapped_frame(
+    placement: Placement,
+    extras: Option<&CaptureExtras>,
+    text: &str,
+    font: &Font,
+    color: u32,
+    top: i32,
+    measure: impl Fn(&str) -> i32,
+) -> Option<(Rect, Frame, i32)> {
+    let (x, y, width, advance, max_lines, line_size) = wrap_metrics(placement, extras, font, top)?;
     let lines = wrap_candidate(text, placement.room.width, width, max_lines, measure);
     let last_row = lines.last()?.row;
     if last_row == 0 {

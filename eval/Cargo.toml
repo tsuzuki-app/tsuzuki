@@ -17,6 +17,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 tsuzuki-core = { path = "../core" }
 unicode-normalization = "0.1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Threading"]
+
 [dev-dependencies]
 mock-api = { path = "../tools/mock-api" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

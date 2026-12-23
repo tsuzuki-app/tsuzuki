@@ -41,7 +41,7 @@ const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt
 const CALLBACK_PATH: &str = "/auth/callback";
 /// Where the client id and the refresh token are kept in the secret store. The shell's store is
 /// keyed by an HTTPS address, so these are addresses of the service that issued them.
-const CREDENTIALS_KEY: &str = "https://auth.openai.com/api/accounts/oauth/token";
+pub const CREDENTIALS_KEY: &str = "https://auth.openai.com/api/accounts/oauth/token";
 const HOST_ID_KEY: &str = "https://auth.openai.com/tsuzuki/host-id";
 /// An access token that expires within this time is renewed before it is used.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);

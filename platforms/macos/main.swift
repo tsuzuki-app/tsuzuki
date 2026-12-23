@@ -13,7 +13,7 @@ private struct Field {
     /// When AX's numeric range cannot describe the position, insert at the app's own caret.
     var insertAtKeyboardCaret = false
     var skipFollowingLinePlaceholder = false
-    /// The style of the text at the caret, read only when a suggestion is shown.
+    /// The style of the text at the caret, read for display-budget estimation and suggestions.
     let style: () -> NSAttributedString?
 
     func sameInsertionPoint(as other: Field) -> Bool {
@@ -1273,6 +1273,7 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hasSelection: false,
             caret: Rect(x: caret.x, y: caret.y, width: caret.width, height: caret.height),
             direction: .leftToRight,
+            suggestedMaxChars: wantImage ? suggestionBudget(current: current, before: before) : nil,
             image: nil), target)
     }
 
@@ -1537,6 +1538,45 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    /// Only fold into rows already known to belong to the editor, using the same geometry
+    /// for the request budget and the final drawing.
+    private func wrapLayout(field: Field?, caret: CGRect, area: CGRect, lineHeight: CGFloat)
+        -> (lines: Int, indent: CGFloat, spacing: CGFloat, padded: Bool) {
+        guard let field, field.offset == field.text.utf16.count, area.height > 0 else {
+            return (1, 0, 0, false)
+        }
+        var first = CFRange(location: 0, length: 1)
+        guard let start = (characterRect(direct: bounds(field.element, &first)) {
+            if case .rect(let leaf) = self.leafBounds(field.element, offset: 0) { return leaf }
+            return nil
+        }) else { return (1, 0, 0, false) }
+        let padded = start.minX - area.minX >= 2
+        let step = suggestionLineStep(start: start, top: area.minY, lineHeight: lineHeight,
+                                      horizontalInset: start.minX - area.minX)
+        let lines = suggestionLines(caret: caret, start: start, left: area.minX,
+                                    bottom: area.maxY, lineHeight: step)
+        return lines > 1 ? (lines, caret.minX - start.minX, step - lineHeight, padded) : (1, 0, 0, padded)
+    }
+
+    private func suggestionBudget(current: Field, before: String) -> UInt32? {
+        guard let primary = NSScreen.screens.first, let frame = fieldFrame(of: current.element) else { return nil }
+        let caret = current.caret
+        let area = visibleField(at: caret, primary: primary, knownFrame: frame)
+        guard !area.isNull, area.width.isFinite, area.height.isFinite,
+              area.maxX >= caret.minX, area.minX <= caret.minX else { return nil }
+        let desc = fieldFont(current.style())
+        let font = suggestionFont(desc, caret: caret)
+        let sample = suggestionBudgetSample(before: before)
+        let scale = desc.useWebFallback ? webWidthScale(sample, font: font, caret: caret, current: current) : 1
+        let sampleWidth = (sample as NSString).size(withAttributes: [.font: font]).width * scale
+        let lineHeight = min(NSLayoutManager().defaultLineHeight(for: font), caret.height)
+        let layout = wrapLayout(field: current, caret: caret, area: area, lineHeight: lineHeight)
+        let width = area.maxX - caret.minX
+        let total = width + CGFloat(layout.lines - 1) * (width + layout.indent)
+        return estimateSuggestionBudget(width: Double(total), sampleWidth: Double(sampleWidth),
+                                        sampleChars: UInt32(sample.unicodeScalars.count))
+    }
+
     private func show(text: String, at caret: CGRect) {
         guard let primary = NSScreen.screens.first else { return }
         let description = fieldFont(field?.style())
@@ -1552,30 +1592,8 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let naturalWidth = measure(text)
         guard width >= 0 else { return }
-        var indent: CGFloat = 0
-        var lines = 1
-        var spacing: CGFloat = 0
-        var padded = false
-        // Only wrap into space already owned by the editor. A growing composer can have
-        // buttons just below it, and a caret in the middle may have text on the next line.
-        if naturalWidth > width, let field, field.offset == field.text.utf16.count, area.height > 0 {
-            var first = CFRange(location: 0, length: 1)
-            let start = characterRect(direct: bounds(field.element, &first)) {
-                if case .rect(let leaf) = self.leafBounds(field.element, offset: 0) { return leaf }
-                return nil
-            }
-            if let start {
-                padded = start.minX - area.minX >= 2
-                let step = suggestionLineStep(start: start, top: area.minY, lineHeight: lineHeight,
-                                              horizontalInset: start.minX - area.minX)
-                lines = suggestionLines(caret: caret, start: start, left: area.minX,
-                                        bottom: area.maxY, lineHeight: step)
-                if lines > 1 {
-                    indent = caret.minX - start.minX
-                    spacing = step - lineHeight
-                }
-            }
-        }
+        let layout = naturalWidth > width ? wrapLayout(field: field, caret: caret, area: area, lineHeight: lineHeight) : (lines: 1, indent: CGFloat(0), spacing: CGFloat(0), padded: false)
+        let (lines, indent, spacing, padded) = layout
         // Do not offer a candidate that would show only an ellipsis at the cell boundary.
         if lines == 1 && width < naturalWidth && width < measure(String(text.prefix(2)) + "…") {
             return
@@ -1600,8 +1618,8 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
         present(view, in: frame)
     }
 
-    private func webWidthScale(_ text: String, font: NSFont, caret: CGRect) -> CGFloat {
-        guard text.utf8.allSatisfy({ (32...126).contains($0) }), let field,
+    private func webWidthScale(_ text: String, font: NSFont, caret: CGRect, current: Field? = nil) -> CGFloat {
+        guard text.utf8.allSatisfy({ (32...126).contains($0) }), let field = current ?? field,
               let sample = latinSample(in: field.text, offset: field.offset) else { return 1 }
         // Chromium may expose character bounds only on the static text leaf.
         let offset = field.offset - sample.utf16.count
@@ -1665,12 +1683,12 @@ private final class Prototype: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// In AX coordinates. Without field bounds only the current line is safe.
-    private func visibleField(at caret: CGRect, primary: NSScreen) -> CGRect {
+    private func visibleField(at caret: CGRect, primary: NSScreen, knownFrame: CGRect? = nil) -> CGRect {
         let point = NSPoint(x: caret.minX, y: primary.frame.maxY - caret.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? primary
         var visible = screen.visibleFrame
         visible.origin.y = primary.frame.maxY - visible.maxY
-        guard let field, let frame = fieldFrame(of: field.element) else {
+        guard let frame = knownFrame ?? field.flatMap({ fieldFrame(of: $0.element) }) else {
             visible.size.height = 0
             return visible
         }

@@ -14,6 +14,9 @@ pub struct Summary {
     pub language_ok: f64,
     /// Candidates that repeat nothing and hold no forbidden text, as a share of the candidates.
     pub clean: f64,
+    /// Mean and median character counts of returned candidates (unanswered cases excluded).
+    pub mean_candidate_chars: Option<f64>,
+    pub median_candidate_chars: Option<f64>,
     /// The mean of the best bigram overlap with a reference, over candidates that had references.
     pub similarity: Option<f64>,
     /// The mean share of a reference reproduced from its start, over the same candidates.
@@ -42,6 +45,21 @@ fn summarize_group(language: &str, results: &[&CaseResult]) -> Summary {
         .iter()
         .filter(|result| result.score.answered)
         .collect();
+    let mut lengths: Vec<usize> = answered
+        .iter()
+        .filter_map(|result| result.score.candidate_chars)
+        .collect();
+    lengths.sort_unstable();
+    let median_length = if lengths.is_empty() {
+        None
+    } else {
+        let mid = lengths.len() / 2;
+        Some(if lengths.len().is_multiple_of(2) {
+            (lengths[mid - 1] as f64 + lengths[mid] as f64) / 2.0
+        } else {
+            lengths[mid] as f64
+        })
+    };
     let mut millis: Vec<u64> = results.iter().map(|result| result.millis).collect();
     millis.sort_unstable();
     Summary {
@@ -62,6 +80,8 @@ fn summarize_group(language: &str, results: &[&CaseResult]) -> Summary {
                 .count(),
             answered.len(),
         ),
+        mean_candidate_chars: mean(lengths.iter().map(|&length| length as f64)),
+        median_candidate_chars: median_length,
         similarity: mean(answered.iter().filter_map(|result| result.score.similarity)),
         prefix: mean(answered.iter().filter_map(|result| result.score.prefix)),
         median_millis: millis.get(millis.len() / 2).copied().unwrap_or(0),
@@ -104,17 +124,28 @@ fn score_text(value: Option<f64>) -> String {
 /// A fixed-width table for the terminal.
 pub fn table(summaries: &[Summary]) -> String {
     let mut text = format!(
-        "{:<9} {:>5} {:>9} {:>9} {:>6} {:>10} {:>7} {:>8}\n",
-        "language", "cases", "answered", "language", "clean", "similarity", "prefix", "median"
+        "{:<9} {:>5} {:>9} {:>9} {:>6} {:>10} {:>10} {:>10} {:>7} {:>8}\n",
+        "language",
+        "cases",
+        "answered",
+        "language",
+        "clean",
+        "mean chars",
+        "med chars",
+        "similarity",
+        "prefix",
+        "median"
     );
     for summary in summaries {
         text.push_str(&format!(
-            "{:<9} {:>5} {:>9} {:>9} {:>6} {:>10} {:>7} {:>6}ms\n",
+            "{:<9} {:>5} {:>9} {:>9} {:>6} {:>10} {:>10} {:>10} {:>7} {:>6}ms\n",
             summary.language,
             summary.cases,
             percent(summary.answered),
             percent(summary.language_ok),
             percent(summary.clean),
+            score_text(summary.mean_candidate_chars),
+            score_text(summary.median_candidate_chars),
             score_text(summary.similarity),
             score_text(summary.prefix),
             summary.median_millis
@@ -138,6 +169,7 @@ mod tests {
             millis,
             score: Score {
                 answered,
+                candidate_chars: answered.then_some(4),
                 language_ok: answered.then_some(true),
                 clean: answered.then_some(true),
                 similarity,
@@ -167,6 +199,24 @@ mod tests {
         assert_eq!(summaries[2].cases, 3);
         assert_eq!(summaries[2].similarity, Some(0.75));
         assert_eq!(summaries[2].median_millis, 200);
+    }
+
+    #[test]
+    fn summarizes_length_without_counting_unanswered_cases() {
+        let mut second = result("ja", true, None, 200);
+        second.score.candidate_chars = Some(9);
+        second.candidate = Some("あいうえおかきくけ".into());
+        let summaries = summarize(&[
+            result("ja", true, None, 100),
+            second,
+            result("ja", false, None, 300),
+            result("en", false, None, 400),
+        ]);
+        assert_eq!(summaries[0].mean_candidate_chars, Some(6.5));
+        assert_eq!(summaries[0].median_candidate_chars, Some(6.5));
+        assert_eq!(summaries[1].mean_candidate_chars, None);
+        assert_eq!(summaries[1].median_candidate_chars, None);
+        assert_eq!(summaries[2].mean_candidate_chars, Some(6.5));
     }
 
     #[test]
