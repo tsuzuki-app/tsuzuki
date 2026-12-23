@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn the_memory_prompt_asks_for_about_half_of_what_the_language_reads() {
+    fn the_memory_prompt_asks_for_2000_characters_in_every_language() {
         for language in Language::ALL {
             let table = keys_and_values(language);
             let prompt = &table
@@ -276,15 +276,14 @@ mod tests {
                 .find(|(key, _)| key == "memoryPrompt")
                 .unwrap()
                 .1;
-            // The AI writes the memory in the language of the prompt.
-            let half = language.memory_limit_utf16() / 2;
-            assert!(
-                numbers(prompt)
-                    .iter()
-                    .any(|number| (half - 100..=half).contains(number)),
-                "{}: the prompt should ask for about {half} characters: {prompt}",
+            // The export guidance is shared across languages, independently of the read limit.
+            assert_eq!(
+                numbers(prompt),
+                vec![2000],
+                "{}: the prompt should ask for 2000 characters: {prompt}",
                 language.key()
             );
+            assert!(language.memory_limit_utf16() >= 2000);
         }
     }
 

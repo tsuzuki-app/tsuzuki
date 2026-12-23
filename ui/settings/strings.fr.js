@@ -36,7 +36,7 @@
   memoryCount: "{n} / {limit} caractères",
   memorySaved: "Informations sur vous enregistrées.",
   memoryCleared: "Les informations sur vous sont maintenant vides.",
-  memoryPrompt: "Comme mémoire pour une IA qui complète ce que j’écris, résume mon profil, mon style d’écriture et mon vocabulaire. Pars du principe qu’elle complétera mes textes dans de nombreuses applis et de nombreux sites, pas seulement dans des conversations avec une IA. Omets les sources et les URL, et donne uniquement le texte de la mémoire, en texte brut, de 2 000 caractères maximum.",
+  memoryPrompt: "Comme mémoire pour une IA qui complète ce que j’écris, résume mon profil, mon style d’écriture et mon vocabulaire. Pars du principe qu’elle complétera mes textes dans de nombreuses applis et de nombreux sites, pas seulement dans des conversations avec une IA. Privilégie les informations qui changent peu au fil du temps et les sujets récurrents. Omets les sources et les URL, et donne uniquement le texte de la mémoire, en texte brut, de 2 000 caractères maximum.",
   copyPrompt: "Copier le prompt",
   resetPrompt: "Rétablir",
   promptCopied: "Prompt copié.",

@@ -36,7 +36,7 @@
   memoryCount: "{n} / {limit} characters",
   memorySaved: "Saved your information.",
   memoryCleared: "Your information is now empty.",
-  memoryPrompt: "As a memory for an AI that completes my writing, summarize my profile, writing style, and vocabulary. Assume completion in many different apps and sites, not just conversations with AI. Leave out sources and URLs, and output only the memory itself in plain text, up to 2,000 characters.",
+  memoryPrompt: "As a memory for an AI that completes my writing, summarize my profile, writing style, and vocabulary. Assume completion in many different apps and sites, not just conversations with AI. Prioritize information that is unlikely to change over time and topics that come up repeatedly. Leave out sources and URLs, and output only the memory itself in plain text, up to 2,000 characters.",
   copyPrompt: "Copy the prompt",
   resetPrompt: "Restore",
   promptCopied: "Copied the prompt.",
