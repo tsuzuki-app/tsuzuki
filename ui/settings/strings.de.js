@@ -36,7 +36,7 @@
   memoryCount: "{n} / {limit} Zeichen",
   memorySaved: "KI-Gedächtnis gespeichert.",
   memoryCleared: "Das KI-Gedächtnis ist jetzt leer.",
-  memoryPrompt: "Fasse mein Profil, meinen Schreibstil und meinen Wortschatz als KI-Gedächtnis für die Textvervollständigung zusammen. Die KI soll meine Texte in verschiedenen Apps und auf Websites ergänzen, nicht nur in KI-Chats. Lass Quellen und URLs weg und gib nur den Inhalt des KI-Gedächtnisses als reinen Text mit höchstens 2.000 Zeichen aus.",
+  memoryPrompt: "Fasse mein Profil, meinen Schreibstil und meinen Wortschatz als KI-Gedächtnis für die Textvervollständigung zusammen. Die KI soll meine Texte in verschiedenen Apps und auf Websites ergänzen, nicht nur in KI-Chats. Gib Informationen, die langfristig stabil bleiben, und wiederkehrenden Themen Vorrang. Lass Quellen und URLs weg und gib nur den Inhalt des KI-Gedächtnisses als reinen Text mit höchstens 2.000 Zeichen aus.",
   copyPrompt: "Prompt kopieren",
   resetPrompt: "Zurücksetzen",
   promptCopied: "Prompt kopiert.",
