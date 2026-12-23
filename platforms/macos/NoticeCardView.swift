@@ -17,11 +17,19 @@ final class NoticeCardController {
         let view = CardView(notice: notice, text: text, dark: dark) { [weak self] in self?.close() }
         let size = view.fittingSize
         view.frame = NSRect(origin: .zero, size: size)
-        let origin: CGPoint
+        var anchoredOrigin: CGPoint?
         if let anchor, let window = anchor.window, window.isVisible, let screen = window.screen {
             let anchorFrame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-            origin = NoticeCard.origin(visibleFrame: screen.visibleFrame, size: size, anchor: anchorFrame)
+            if NoticeCard.isMenuBarAnchor(anchorFrame, visibleFrame: screen.visibleFrame) {
+                anchoredOrigin = NoticeCard.origin(visibleFrame: screen.visibleFrame, size: size, anchor: anchorFrame)
+            }
+        }
+        let origin: CGPoint
+        if let anchoredOrigin {
+            origin = anchoredOrigin
         } else {
+            // In particular, the Accessibility notice can be shown before the status item's
+            // screen coordinates settle. Use the active display instead of stale geometry.
             guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
             origin = NoticeCard.origin(visibleFrame: screen.visibleFrame, size: size, anchor: nil)
         }

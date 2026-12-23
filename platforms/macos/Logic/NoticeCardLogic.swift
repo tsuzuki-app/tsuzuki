@@ -54,9 +54,26 @@ enum NoticeCard {
         return (String(text[..<newline]), String(text[text.index(after: newline)...]))
     }
 
+    /// A newly created, hidden, or moving status item can have a temporary zero or stale
+    /// screen rectangle even if its window is visible. Trust only an actual menu-bar-sized
+    /// rectangle near the top of the same display, in AppKit screen coordinates (y up).
+    static func isMenuBarAnchor(_ anchor: CGRect, visibleFrame: CGRect) -> Bool {
+        guard !anchor.isNull, !anchor.isInfinite,
+              anchor.origin.x.isFinite, anchor.origin.y.isFinite,
+              anchor.width.isFinite, anchor.height.isFinite,
+              anchor.width > 0, anchor.height > 0, anchor.height <= 80,
+              anchor.midX >= visibleFrame.minX, anchor.midX <= visibleFrame.maxX else { return false }
+        // Allow the menu bar to overlap visibleFrame when it is shown over a full-screen
+        // window, and to sit above it on a notched display.
+        let tolerance = max(44, anchor.height + margin)
+        return abs(anchor.minY - visibleFrame.maxY) <= tolerance
+    }
+
     /// Centers the card below the icon and keeps it within the screen's visible area (y up).
-    /// Without an icon frame, places the card at the top right.
+    /// Without reliable icon geometry, places the card at the top right, never next to an
+    /// invalid lower-left origin returned during startup.
     static func origin(visibleFrame: CGRect, size: CGSize, anchor: CGRect?) -> CGPoint {
+        let anchor = anchor.flatMap { isMenuBarAnchor($0, visibleFrame: visibleFrame) ? $0 : nil }
         let right = visibleFrame.maxX - size.width
         let x = anchor.map { $0.midX - size.width / 2 } ?? (right - margin)
         let top = min(anchor?.minY ?? visibleFrame.maxY, visibleFrame.maxY)
