@@ -1671,6 +1671,49 @@ mod chatgpt {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dismissing_a_prediction_during_refresh_keeps_the_sign_in() {
+        let mock = service().await;
+        let gate = Arc::new(tokio::sync::Notify::new());
+        mock.set(
+            "/token",
+            vec![
+                ok(json!({"access_token": "at-new", "refresh_token": "rt-new", "expires_in": 3600}))
+                    .gated(gate.clone()),
+                failure(400, json!({"error": "invalid_grant"})),
+            ],
+        );
+        let host = signed_in_host();
+        let transport = FakeTransport::answering(" world");
+        let (engine, _directory) = start(config(true), host.clone(), transport.clone());
+        engine.chatgpt.set_endpoints(mock.endpoints());
+        engine.activity(ActivityKind::Input);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while mock.to("/token").is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        engine.dismiss();
+        gate.notify_one();
+        // Wait for the detached renewal, but do not start another prediction yet.
+        assert_eq!(engine.chatgpt.access_token(None).await.unwrap(), "at-new");
+        assert!(transport.sent().is_empty());
+        assert!(host.notices().is_empty());
+
+        engine.activity(ActivityKind::Input);
+        wait_for_events(&host, |events| {
+            events.contains(&Event::Suggestion(" world".into()))
+        })
+        .await;
+        assert_eq!(mock.to("/token").len(), 1);
+        assert_eq!(transport.sent().len(), 1);
+        assert_eq!(transport.sent()[0].api_key.as_deref(), Some("at-new"));
+        assert!(engine.chatgpt_connected());
+        assert!(host.notices().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_token_the_api_refuses_is_replaced_once_and_then_the_user_is_asked_to_sign_in() {
         let mock = service().await;
         mock.set(
