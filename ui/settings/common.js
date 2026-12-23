@@ -247,15 +247,11 @@
         appendModelGroup(list, "modelPickAll", names.filter((name) => name !== free && name !== paid));
         return;
       }
-      if (!fetched) {
-        appendModels(list, suggested);
-        return;
-      }
-      const available = new Set(fetched);
+      const available = new Set(names);
       const recommended = suggested.filter((name) => available.has(name));
       const recommendedIds = new Set(recommended);
       appendModelGroup(list, "modelPickRecommended", recommended);
-      appendModelGroup(list, "modelPickAll", fetched.filter((name) => !recommendedIds.has(name)));
+      appendModelGroup(list, "modelPickAll", names.filter((name) => !recommendedIds.has(name)));
     }
 
     function appendModelGroup(list, key, names) {
@@ -590,10 +586,18 @@
       const preset = state.presets.find((item) => item.sign_in);
       const choices = models ? [...models] : (preset?.models || []).map((id) => ({ id, display_name: id }));
       chosen ||= (state.endpoints.chatgpt || {}).model || state.defaults.chatgpt.model;
-      if (!choices.some(({ id }) => id === chosen)) choices.unshift({ id: chosen, display_name: chosen });
-      $("gpt-model").replaceChildren(
-        ...choices.map(({ id, display_name }) => el("option", { value: id }, display_name)),
-      );
+      // The ChatGPT fallback catalog includes older models. Use the same recommendation
+      // set as the OpenAI API picker rather than treating every fallback model as recommended.
+      const recommendedIds = state.presets.find((item) => item.id === "openai")?.models || [];
+      const recommended = recommendedIds.map((id) => choices.find((choice) => choice.id === id)).filter(Boolean);
+      const other = choices.filter(({ id }) => !recommendedIds.includes(id));
+      if (!choices.some(({ id }) => id === chosen)) other.unshift({ id: chosen, display_name: chosen });
+      const group = (key, items) => el("optgroup", { label: t(key) },
+        ...items.map(({ id, display_name }) => el("option", { value: id }, display_name)));
+      const groups = [];
+      if (recommended.length) groups.push(group("modelPickRecommended", recommended));
+      if (other.length) groups.push(group("modelPickAll", other));
+      $("gpt-model").replaceChildren(...groups);
       $("gpt-model").value = chosen;
     }
 

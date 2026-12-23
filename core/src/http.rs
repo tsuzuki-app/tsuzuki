@@ -501,7 +501,9 @@ fn parse_gemini_models(response: &Value) -> Result<impl Iterator<Item = String> 
             "safety-classifier",
         ];
         (text_generation
-            && (major.is_ok_and(|major| major >= 3) || family.ends_with("-latest"))
+            && (id == crate::presets::GEMINI_DEFAULT_MODEL
+                || major.is_ok_and(|major| major >= 3)
+                || family.ends_with("-latest"))
             && is_text_model(id)
             && !SPECIALIZED.iter().any(|word| id.contains(word)))
         .then(|| id.to_owned())
@@ -640,6 +642,7 @@ fn google_catalog_lists_general_text_models_from_generation_three_onward_and_ali
         "gemini-5.2-flash-preview",
         "gemini-10-pro",
         "gemini-flash-lite-latest",
+        "gemini-helium",
         "gemini-2.5-pro",
         "gemini-3-flash-live",
         "gemini-3-flash-tts",
@@ -679,7 +682,7 @@ fn google_catalog_lists_general_text_models_from_generation_three_onward_and_ali
     let catalog = serde_json::json!({"models": entries});
     assert_eq!(
         parse_gemini_models(&catalog).unwrap().collect::<Vec<_>>(),
-        &names[..7]
+        &names[..8]
     );
     assert!(parse_gemini_models(&serde_json::json!({"data": []})).is_err());
 }
