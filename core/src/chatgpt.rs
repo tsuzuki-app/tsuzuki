@@ -182,11 +182,24 @@ fn trusted(address: &str) -> Result<Url, String> {
 struct CachedToken {
     value: String,
     expires_at: Instant,
+    expires_wall_at: SystemTime,
 }
 
 impl CachedToken {
+    fn new(value: String, lifetime: Duration) -> Self {
+        Self {
+            value,
+            expires_at: Instant::now() + lifetime,
+            expires_wall_at: SystemTime::now() + lifetime,
+        }
+    }
+
     fn is_fresh(&self) -> bool {
+        // On macOS Instant uses an uptime clock that stops during sleep, but the
+        // server's token lifetime continues. Check wall time too, retaining the
+        // monotonic deadline to guard against a backwards wall-clock adjustment.
         self.expires_at > Instant::now() + EXPIRY_MARGIN
+            && self.expires_wall_at > SystemTime::now() + EXPIRY_MARGIN
     }
 }
 
@@ -219,10 +232,8 @@ impl ChatGptSession {
     /// Puts an access token in memory, as if a login or a refresh had just given it.
     #[cfg(test)]
     pub fn seed_token(&self, token: &str) {
-        *self.token.try_lock().unwrap() = Some(CachedToken {
-            value: token.to_owned(),
-            expires_at: Instant::now() + DEFAULT_LIFETIME,
-        });
+        *self.token.try_lock().unwrap() =
+            Some(CachedToken::new(token.to_owned(), DEFAULT_LIFETIME));
     }
 
     #[cfg(test)]
@@ -531,10 +542,7 @@ struct TokenResponse {
 
 impl TokenResponse {
     fn cached(&self) -> CachedToken {
-        CachedToken {
-            value: self.access_token.clone(),
-            expires_at: Instant::now() + self.lifetime,
-        }
+        CachedToken::new(self.access_token.clone(), self.lifetime)
     }
 }
 
@@ -1439,6 +1447,46 @@ pub(crate) mod tests {
             session.access_token(None).await.unwrap_err(),
             AuthError::SignedOut
         );
+    }
+
+    #[tokio::test]
+    async fn a_token_that_expires_during_sleep_is_renewed_before_use() {
+        let mock = service().await;
+        let (session, host) = session(&mock);
+        sign_in(host.as_ref());
+        session.seed_token("at-before-sleep");
+        {
+            let mut cache = session.token.lock().await;
+            let cached = cache.as_mut().unwrap();
+            // Simulate sleep longer than the token lifetime: wall time has
+            // expired, while the monotonic uptime clock still looks fresh.
+            cached.expires_wall_at = SystemTime::now() - Duration::from_secs(1);
+            assert!(cached.expires_at > Instant::now() + EXPIRY_MARGIN);
+            assert!(!cached.is_fresh());
+        }
+        mock.set(
+            "/token",
+            vec![ok(json!({
+                "access_token": "at-after-sleep",
+                "refresh_token": "rt-after-sleep",
+                "expires_in": 3600
+            }))],
+        );
+        assert_eq!(session.access_token(None).await.unwrap(), "at-after-sleep");
+        assert_eq!(session.access_token(None).await.unwrap(), "at-after-sleep");
+        assert_eq!(mock.to("/token").len(), 1);
+        assert_eq!(
+            load_credentials(host.as_ref()).unwrap().refresh_token,
+            "rt-after-sleep"
+        );
+    }
+
+    #[test]
+    fn a_wall_clock_adjustment_cannot_extend_a_tokens_monotonic_lifetime() {
+        let mut cached = CachedToken::new("fixture".into(), DEFAULT_LIFETIME);
+        cached.expires_at = Instant::now();
+        assert!(cached.expires_wall_at > SystemTime::now() + EXPIRY_MARGIN);
+        assert!(!cached.is_fresh());
     }
 
     #[tokio::test]
